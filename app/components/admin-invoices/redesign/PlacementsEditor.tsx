@@ -1,30 +1,34 @@
 "use client";
 
 import clsx from "clsx";
-import { Check, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Globe, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { money } from "../format";
-import { DIRECTORIES, LOCATIONS, directoryName, timingsFor, typesFor } from "../staff/editor/catalog";
+import { DIRECTORIES, LOCATIONS, timingsFor, typesFor } from "../staff/editor/catalog";
 import { useDraft } from "./DraftContext";
-import { lineTotal, product, type DraftItem, type DraftPlacement } from "./draft";
+import { isOnline, lineTotal, product, type DraftItem, type DraftPlacement } from "./draft";
 import { useCompact } from "./density";
 import LocationPicker from "./LocationPicker";
+import SearchSelect from "./SearchSelect";
 import { DiscountInput } from "./sections";
-import { Select, buttonPrimary, errorText, label } from "./ui";
+import { buttonPrimary, errorText, label } from "./ui";
 
 /* The placements of the item being edited.
 
-   Adding: one "Add placements" panel. Same rule as the real editor's
-   placement drawer: Type, Timing and Location are all optional, and a
-   placement can be added once any one of them is set. Tick several
-   locations to add them in one go ("Add 3 placements"); with none ticked,
-   one placement is added for the type and timing. Like the real drawer it
-   doesn't stop a repeat; locations already on the item are marked "Added"
-   in the list so a repeat is easy to spot.
+   Adding: one "Add placements" panel, the real placement drawer's rules:
+   Type, Timing and Location all start empty and are all optional, and a
+   placement can be added once any one of them is set (or, for a product
+   whose Ad Placement is Online, straight away: Location gives way to a
+   ticked "Online" box). All three clear after adding. Tick several
+   locations to add them in one go ("Add 3 placements"). Like the real
+   drawer it doesn't stop a repeat; locations already on the item are marked
+   "Added" in the list so a repeat is easy to spot. If the item is ticked in
+   the list, its discount is spread over all its placements again.
 
    The list: each placement is a readable row (where it shows, its amount,
    its discount, its total) with a pencil to change it and a red trash to
-   remove it. Only the row being changed turns into fields.
+   remove it. Changing a row opens its three fields (searchable, clearable);
+   ✓ saves it (not while every field is empty), × leaves it as it was.
 
    Products whose Ad Placement is "None" (e.g. Premier Sponsorship) don't
    use this at all: ItemEdit hides the section and shows their discount
@@ -34,64 +38,80 @@ const LOCATION_NAMES = LOCATIONS.map((l) => l.name);
 
 const COLS = "grid-cols-[minmax(0,1fr)_6rem_7rem_6.5rem_5rem]";
 
-const withCurrent = (list: { name: string }[], current: string) =>
-    current && !list.some((o) => o.name === current) ? [{ name: current }, ...list] : list;
+const options = (list: { name: string }[], current = "") =>
+    (current && !list.some((o) => o.name === current) ? [{ name: current }, ...list] : list).map((o) => ({ value: o.name, label: o.name }));
 
 const describe = (p: DraftPlacement) => ({
     // Every field is optional, as in the real editor
-    where: p.location || "Any location",
+    where: p.location || (p.online ? "Online" : "Any location"),
     what: [p.type || "Any type", p.timing || "Any timing"].join(" · "),
 });
 
 type Fields = Pick<DraftPlacement, "location" | "type" | "timing">;
 
-/** The three fields, for the row being changed. */
-const RowFields = ({ dir, value, onChange }: { dir: number; value: Fields; onChange: (v: Fields) => void }) => (
-    <div className="grid min-w-0 grid-cols-3 gap-1.5 [&_select]:!pl-2.5 [&_select]:!pr-7">
-        <Select aria-label="Location" value={value.location} onChange={(e) => onChange({ ...value, location: e.target.value })}>
-            <option value="">Any location</option>
-            {withCurrent(LOCATIONS, value.location).map((o) => (
-                <option key={o.name}>{o.name}</option>
-            ))}
-        </Select>
-        <Select aria-label="Type" value={value.type} onChange={(e) => onChange({ ...value, type: e.target.value })}>
-            <option value="">Any type</option>
-            {withCurrent(typesFor(dir), value.type).map((o) => (
-                <option key={o.name}>{o.name}</option>
-            ))}
-        </Select>
-        <Select aria-label="Timing" value={value.timing} onChange={(e) => onChange({ ...value, timing: e.target.value })}>
-            <option value="">Any timing</option>
-            {withCurrent(timingsFor(dir), value.timing).map((o) => (
-                <option key={o.name}>{o.name}</option>
-            ))}
-        </Select>
+/** The row being changed: its three fields, saved with ✓. */
+const RowFields = ({ dir, online, value, onChange }: { dir: number; online: boolean; value: Fields; onChange: (v: Fields) => void }) => (
+    <div className={clsx("grid min-w-0 gap-1.5", online ? "grid-cols-2" : "grid-cols-3")}>
+        {!online && (
+            <SearchSelect
+                aria-label="Location"
+                value={value.location || null}
+                options={options(LOCATIONS, value.location)}
+                placeholder="Location"
+                searchLabel="Search locations"
+                clearable
+                onChange={(v) => onChange({ ...value, location: v ?? "" })}
+            />
+        )}
+        <SearchSelect
+            aria-label="Type"
+            value={value.type || null}
+            options={options(typesFor(dir), value.type)}
+            placeholder="Type"
+            searchLabel="Search types"
+            clearable
+            onChange={(v) => onChange({ ...value, type: v ?? "" })}
+        />
+        <SearchSelect
+            aria-label="Timing"
+            value={value.timing || null}
+            options={options(timingsFor(dir), value.timing)}
+            placeholder="Timing"
+            searchLabel="Search timings"
+            clearable
+            onChange={(v) => onChange({ ...value, timing: v ?? "" })}
+        />
     </div>
 );
 
 const PlacementsEditor = ({ item }: { item: DraftItem }) => {
-    const { addPlacement, updatePlacement, removePlacement, problems, showErrors } = useDraft();
+    const { addPlacements, editPlacement, removePlacement, problems, showErrors } = useDraft();
     const dir = product(item.productId)?.directory_id ?? DIRECTORIES[0].id;
-    // null = the directory's own type, the starting choice; "" = any type
-    const [type, setType] = useState<string | null>(null);
+    const online = isOnline(item.productId);
+    // The drawer's fields start empty
+    const [type, setType] = useState("");
     const [timing, setTiming] = useState("");
     const [locations, setLocations] = useState<string[]>([]);
-    const [editing, setEditing] = useState<{ id: string; before: Fields } | null>(null);
+    const [editing, setEditing] = useState<{ id: string; fields: Fields } | null>(null);
     const compact = useCompact();
 
-    const addType = type ?? directoryName(dir);
-    const taken = new Set(item.placements.filter((p) => p.type === addType && p.timing === timing).map((p) => p.location));
+    const taken = new Set(item.placements.filter((p) => p.type === type && p.timing === timing).map((p) => p.location));
     // Ticked locations become one placement each; none ticked adds one
     // placement without a location (the real drawer's Location is optional)
-    const toAdd = locations.length ? locations : [""];
-    // The real "Save Placement" needs any one of location, timing or type
-    const anything = locations.length > 0 || !!timing || !!addType;
+    const toAdd = !online && locations.length ? locations : [""];
+    // The real "Save Placement" needs any one of location, timing, type or online
+    const anything = online || locations.length > 0 || !!timing || !!type;
     const canAdd = !!item.productId && anything;
     const addLabel = locations.length > 1 ? `Add ${locations.length} placements` : "Add placement";
 
     const add = () => {
         if (!canAdd) return;
-        toAdd.forEach((location) => addPlacement(item.id, { location, type: addType, timing }));
+        addPlacements(
+            item.id,
+            toAdd.map((location) => ({ location, type, timing, online })),
+        );
+        setType("");
+        setTiming("");
         setLocations([]);
     };
 
@@ -114,29 +134,48 @@ const PlacementsEditor = ({ item }: { item: DraftItem }) => {
                             compact ? "grid-cols-2" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_auto]",
                         )}
                     >
-                        <label className="flex flex-col gap-1.5">
+                        <div className="flex flex-col gap-1.5">
                             <span className="text-xs font-medium text-slate-600">Type</span>
-                            <Select value={addType} onChange={(e) => setType(e.target.value)}>
-                                <option value="">Any type</option>
-                                {withCurrent(typesFor(dir), addType).map((o) => (
-                                    <option key={o.name}>{o.name}</option>
-                                ))}
-                            </Select>
-                        </label>
-                        <label className="flex flex-col gap-1.5">
+                            <SearchSelect
+                                aria-label="Type"
+                                value={type || null}
+                                options={options(typesFor(dir))}
+                                placeholder="Any type"
+                                searchLabel="Search types"
+                                clearable
+                                onChange={(v) => setType(v ?? "")}
+                            />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
                             <span className="text-xs font-medium text-slate-600">Timing</span>
-                            <Select value={timing} onChange={(e) => setTiming(e.target.value)}>
-                                <option value="">Any timing</option>
-                                {timingsFor(dir).map((o) => (
-                                    <option key={o.name}>{o.name}</option>
-                                ))}
-                            </Select>
-                        </label>
+                            <SearchSelect
+                                aria-label="Timing"
+                                value={timing || null}
+                                options={options(timingsFor(dir))}
+                                placeholder="Any timing"
+                                searchLabel="Search timings"
+                                clearable
+                                onChange={(v) => setTiming(v ?? "")}
+                            />
+                        </div>
                         <div className={clsx("flex flex-col gap-1.5", compact && "col-span-2")}>
-                            <span className="text-xs font-medium text-slate-600">
-                                Locations <span className="font-normal text-slate-500">· optional, pick one or more</span>
-                            </span>
-                            <LocationPicker options={LOCATION_NAMES} value={locations} onChange={setLocations} taken={taken} />
+                            {online ? (
+                                <>
+                                    <span className="text-xs font-medium text-slate-600">Location</span>
+                                    {/* The real drawer: a ticked, disabled "Online" box, no list */}
+                                    <label className="flex h-[38px] items-center gap-2 rounded-md border border-gray-300 bg-gray-100 px-3 text-sm text-slate-600">
+                                        <input type="checkbox" checked disabled readOnly className="size-4 accent-cobalt-500" />
+                                        Online
+                                    </label>
+                                </>
+                            ) : (
+                                <>
+                                    <span className="text-xs font-medium text-slate-600">
+                                        Locations <span className="font-normal text-slate-500">· optional, pick one or more</span>
+                                    </span>
+                                    <LocationPicker options={LOCATION_NAMES} value={locations} onChange={setLocations} taken={taken} />
+                                </>
+                            )}
                         </div>
                         <button
                             type="button"
@@ -168,88 +207,93 @@ const PlacementsEditor = ({ item }: { item: DraftItem }) => {
                         <span />
                     </div>
 
-                    {
-                        <ul className="flex flex-col divide-y divide-slate-100">
-                            {item.placements.map((p) => {
-                                const isEditing = editing?.id === p.id;
-                                const { where, what } = describe(p);
-                                const error = showErrors ? problems.placements[p.id] : undefined;
-                                return (
-                                    <li key={p.id} className={clsx("grid items-center gap-3 py-2.5", COLS, isEditing && "bg-cobalt-500/[0.03]")}>
-                                        {isEditing ? (
-                                            <RowFields dir={dir} value={p} onChange={(v) => updatePlacement(item.id, p.id, v)} />
-                                        ) : (
-                                            <div className="flex min-w-0 items-center gap-3">
-                                                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500">
-                                                    <MapPin className="size-4" />
-                                                </span>
-                                                <span className="min-w-0">
-                                                    <span className="block truncate text-sm font-medium text-slate-900">{where}</span>
-                                                    <span className="block truncate text-xs text-slate-500">{what}</span>
-                                                    {error && <span className={clsx(errorText, "block")}>{error}</span>}
-                                                </span>
-                                            </div>
-                                        )}
-                                        <span className="text-right text-sm tabular-nums text-slate-500">{money(item.unitPrice)}</span>
-                                        <DiscountInput item={item} placement={p} />
-                                        <span className="text-right text-sm font-semibold tabular-nums text-slate-900">
-                                            {money(lineTotal(item, p))}
-                                        </span>
-                                        <div className="flex justify-end gap-1">
-                                            {isEditing ? (
-                                                <>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Save placement"
-                                                        title="Save"
-                                                        onClick={() => setEditing(null)}
-                                                        className="inline-flex size-8 items-center justify-center rounded-md text-fern-700 transition-colors hover:bg-fern-200/40"
-                                                    >
-                                                        <Check className="size-4" />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Cancel changes"
-                                                        title="Cancel"
-                                                        onClick={() => {
-                                                            if (editing) updatePlacement(item.id, p.id, editing.before);
-                                                            setEditing(null);
-                                                        }}
-                                                        className="inline-flex size-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100"
-                                                    >
-                                                        <X className="size-4" />
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Change ${where}`}
-                                                        title="Change placement"
-                                                        onClick={() =>
-                                                            setEditing({ id: p.id, before: { location: p.location, type: p.type, timing: p.timing } })
-                                                        }
-                                                        className="inline-flex size-8 items-center justify-center rounded-md text-cobalt-500 transition-colors hover:bg-cobalt-500/10"
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Remove ${where}`}
-                                                        title="Remove placement"
-                                                        onClick={() => removePlacement(item.id, p.id)}
-                                                        className="inline-flex size-8 items-center justify-center rounded-md text-red-600 transition-colors hover:bg-red-50"
-                                                    >
-                                                        <Trash2 className="size-4" />
-                                                    </button>
-                                                </>
-                                            )}
+                    <ul className="flex flex-col divide-y divide-slate-100">
+                        {item.placements.map((p) => {
+                            const isEditing = editing?.id === p.id;
+                            const { where, what } = describe(p);
+                            const error = showErrors ? problems.placements[p.id] : undefined;
+                            const fields = isEditing ? editing.fields : null;
+                            // The drawer's Save needs one of its fields (or online)
+                            const canSave = !!fields && (!!p.online || !!fields.location || !!fields.type || !!fields.timing);
+                            return (
+                                <li key={p.id} className={clsx("grid items-center gap-3 py-2.5", COLS, isEditing && "bg-cobalt-500/[0.03]")}>
+                                    {fields ? (
+                                        <RowFields
+                                            dir={dir}
+                                            online={!!p.online}
+                                            value={fields}
+                                            onChange={(v) => setEditing({ id: p.id, fields: v })}
+                                        />
+                                    ) : (
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500">
+                                                {p.online ? <Globe className="size-4" /> : <MapPin className="size-4" />}
+                                            </span>
+                                            <span className="min-w-0">
+                                                <span className="block truncate text-sm font-medium text-slate-900">{where}</span>
+                                                <span className="block truncate text-xs text-slate-500">{what}</span>
+                                                {error && <span className={clsx(errorText, "block")}>{error}</span>}
+                                            </span>
                                         </div>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    }
+                                    )}
+                                    <span className="text-right text-sm tabular-nums text-slate-500">{money(item.unitPrice)}</span>
+                                    <DiscountInput item={item} placement={p} />
+                                    <span className="text-right text-sm font-semibold tabular-nums text-slate-900">{money(lineTotal(item, p))}</span>
+                                    <div className="flex justify-end gap-1">
+                                        {fields ? (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Save placement"
+                                                    title={canSave ? "Save" : "Choose a type, timing or location"}
+                                                    disabled={!canSave}
+                                                    onClick={() => {
+                                                        editPlacement(item.id, p.id, fields);
+                                                        setEditing(null);
+                                                    }}
+                                                    className="inline-flex size-8 items-center justify-center rounded-md text-fern-700 transition-colors hover:bg-fern-200/40 disabled:cursor-not-allowed disabled:opacity-40"
+                                                >
+                                                    <Check className="size-4" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Cancel changes"
+                                                    title="Cancel"
+                                                    onClick={() => setEditing(null)}
+                                                    className="inline-flex size-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100"
+                                                >
+                                                    <X className="size-4" />
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Change ${where}`}
+                                                    title="Change placement"
+                                                    onClick={() =>
+                                                        setEditing({ id: p.id, fields: { location: p.location, type: p.type, timing: p.timing } })
+                                                    }
+                                                    className="inline-flex size-8 items-center justify-center rounded-md text-cobalt-500 transition-colors hover:bg-cobalt-500/10"
+                                                >
+                                                    <Pencil className="size-4" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Remove ${where}`}
+                                                    title="Remove placement"
+                                                    onClick={() => removePlacement(item.id, p.id)}
+                                                    className="inline-flex size-8 items-center justify-center rounded-md text-red-600 transition-colors hover:bg-red-50"
+                                                >
+                                                    <Trash2 className="size-4" />
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
                 </div>
             )}
         </div>

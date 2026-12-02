@@ -2,11 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { BASE } from "../data";
 import { nowStamp } from "../format";
 import { useInvoices } from "../store";
 import type { Invoice, InvoiceStatus } from "../types";
 import Dialog from "./Dialog";
+import ErrorToast from "./ErrorToast";
 import {
     buildTerms,
     clientBilling,
@@ -15,6 +17,8 @@ import {
     plusYear,
     problemCount,
     recomputeTerms,
+    respreadDiscount,
+    savedStatus,
     simpleDueDate,
     spreadDiscount,
     toInvoice,
@@ -24,6 +28,7 @@ import {
     withProduct,
     withStartDate,
     type Check,
+    type DiscountValue,
     type Draft,
     type DraftItem,
     type DraftPlacement,
@@ -35,15 +40,20 @@ import {
 /* The redesigned editor's state. Its rules are the real editor's
    (AddEditInvoice and its parts), only the layout is new:
    - what can change follows the invoice's status, field by field;
-   - installments re-split whenever the items or the fee change;
-   - saving checks what the real buttons check, per status;
-   - leaving with unsaved changes asks first, and Cancel asks Save or Discard. */
+   - installments re-split whenever the items or the fee change, whichever
+     payment option is picked (the real terms are always kept up to date);
+   - saving checks what the real buttons check, per status, and sets the
+     status they set;
+   - leaving with unsaved changes asks first (links, Back, reload), and
+     Cancel asks Save or Discard. */
 
 /** What can be changed, by the invoice's status (0 draft, 1 pending,
     2 unpaid, 3 partial, 4 overdue, 5 paid, 6 void). */
 export type Can = {
     /** Items, placements, discounts, Add item / Duplicate / Delete: all but void. */
     items: boolean;
+    /** Dragging items into a new order: drafts, pending and unpaid. */
+    reorder: boolean;
     /** The fee (upcharge): not once paid or void. */
     upcharge: boolean;
     /** Client and invoice date: drafts, pending and unpaid only. */
@@ -62,6 +72,8 @@ export type SaveAction = "draft" | "send" | "save";
 
 type Api = {
     draft: Draft;
+    /** The stored invoice being edited (none when new). */
+    base?: Invoice;
     problems: Problems;
     /** Errors only show after the first save attempt. */
     showErrors: boolean;
@@ -71,6 +83,9 @@ type Api = {
     isNew: boolean;
     /** Payments recorded on the invoice. */
     paidTotal: number;
+    /** Items ticked in the list (the bulk actions and discounts use them). */
+    selected: string[];
+    setSelected: (ids: string[] | ((ids: string[]) => string[])) => void;
     set: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
     /** Sets the invoice date and moves the renewal date to a year after it. */
     setInvoiceDate: (date: string) => void;
@@ -83,14 +98,21 @@ type Api = {
     duplicateItems: (ids: string[]) => void;
     voidItems: (ids: string[]) => void;
     removeItems: (ids: string[]) => void;
+    /** Drag and drop: the two items swap places (InvoiceBody's onDrop). */
+    swapItems: (a: string, b: string) => void;
     updateItem: (id: string, patch: Partial<DraftItem>) => void;
     setProduct: (id: string, productId: number | null) => void;
     setStartDate: (id: string, date: string) => void;
-    addPlacement: (itemId: string, values?: Partial<DraftPlacement>) => void;
+    /** Adds placements (one per entry); a selected item's discount is then
+        spread over all its placements again. */
+    addPlacements: (itemId: string, values: Partial<DraftPlacement>[]) => void;
     removePlacement: (itemId: string, pid: string) => void;
-    updatePlacement: (itemId: string, pid: string, patch: Partial<DraftPlacement>) => void;
-    /** Spreads a discount over every placement, or only these items'. */
-    applyDiscount: (amount: number, itemIds?: string[]) => void;
+    /** Saves a placement's location / type / timing (the drawer's Save). */
+    editPlacement: (itemId: string, pid: string, fields: Pick<DraftPlacement, "location" | "type" | "timing">) => void;
+    /** A placement's own discount field. */
+    setPlacementDiscount: (itemId: string, pid: string, discount: number) => void;
+    /** ManageDiscount: "$" or "%" on these items. */
+    applyDiscount: (disc: DiscountValue, itemIds: string[]) => void;
     clearDiscounts: () => void;
     setTerms: (option: TermsOption) => void;
     setInstallments: (count: number) => void;
@@ -127,13 +149,15 @@ export const DraftProvider = ({
     const [draft, setDraft] = useState<Draft>(initial);
     const [snapshot] = useState(() => JSON.stringify(initial));
     const [showErrors, setShowErrors] = useState(false);
+    const [selected, setSelected] = useState<string[]>([]);
 
     const status: InvoiceStatus = base ? (base.status === 7 ? 2 : base.status) : 0;
     const [check, setCheck] = useState<Check>(checkFor(status));
     const paidTotal = (base?.payments ?? []).reduce((s, p) => (p.amount > 0 ? s + p.amount : s), 0);
-    const problems = useMemo(() => validate(draft, check, paidTotal), [draft, check, paidTotal]);
+    const problems = useMemo(() => validate(draft, check, { paidTotal, status }), [draft, check, paidTotal, status]);
     const can: Can = {
         items: status !== 6,
+        reorder: status < 3,
         upcharge: status < 5,
         client: status <= 2,
         simpleTerms: status <= 2,
@@ -142,14 +166,15 @@ export const DraftProvider = ({
         save: status !== 6,
     };
 
-    /* Every change goes through here. Like the real editor, installments
-       re-split (keeping paid and hand-typed ones) when the items or the
-       fee change. */
+    /* Every change goes through here. Like the real editor (its terms
+       panel is always mounted), the installments re-split, keeping paid and
+       hand-typed ones, when the items or the fee change, whichever option
+       is picked. */
     const update = useCallback(
         (fn: (d: Draft) => Draft) =>
             setDraft((prev) => {
                 const next = fn(prev);
-                return next.terms === "custom" && (next.items !== prev.items || next.fee !== prev.fee)
+                return next.customTerms.length && (next.items !== prev.items || next.fee !== prev.fee)
                     ? { ...next, customTerms: buildTerms(next, next.customTerms.length) }
                     : next;
             }),
@@ -161,13 +186,24 @@ export const DraftProvider = ({
         [patchItems],
     );
     const patchTerms = (fn: (d: Draft) => DraftTerm[]) => update((d) => ({ ...d, customTerms: fn(d) }));
+    /** updatePlacementDiscount runs on the selected items only. */
+    const respreadIfSelected = (itemId: string, item: DraftItem) => (selected.includes(itemId) ? respreadDiscount(item) : item);
 
     /* ── Leaving ──────────────────────────────────────────────────────── */
 
     const dirty = JSON.stringify(draft) !== snapshot;
+    const dirtyRef = useRef(dirty);
+    useEffect(() => {
+        dirtyRef.current = dirty;
+    }, [dirty]);
     const leaving = useRef(false);
     const [leaveTo, setLeaveTo] = useState<string | null>(null);
     const [exitOpen, setExitOpen] = useState(false);
+    const [saving, setSaving] = useState(false);
+    // A save that fails also flags it at the top right (the inline errors
+    // say what to fix); a new key restarts it on every try
+    const [toast, setToast] = useState<{ key: number; count: number } | null>(null);
+    const closeToast = useCallback(() => setToast(null), []);
     const go = useCallback(
         (path: string) => {
             leaving.current = true;
@@ -201,6 +237,50 @@ export const DraftProvider = ({
         };
     }, [dirty]);
 
+    // The browser's Back button asks too (the real editor blocks every
+    // route change). Once there are changes, a copy of this page goes on the
+    // history; Back lands on it, and the prompt opens. Leaving goes back
+    // past it; staying puts the copy back.
+    const guarded = useRef(false);
+    // The address the editor is on (it changes when a new invoice's client
+    // is picked), put back when staying
+    const here = useRef("");
+    useEffect(() => {
+        if (!dirty || guarded.current) return;
+        guarded.current = true;
+        here.current = window.location.href;
+        window.history.pushState(window.history.state, "", here.current);
+    }, [dirty]);
+    useEffect(() => {
+        const onPop = () => {
+            if (!guarded.current || leaving.current) return;
+            if (!dirtyRef.current) {
+                // Nothing to lose any more: carry on back past the copy
+                guarded.current = false;
+                window.history.back();
+                return;
+            }
+            window.history.pushState(window.history.state, "", here.current || window.location.href);
+            setLeaveTo("back");
+        };
+        window.addEventListener("popstate", onPop);
+        return () => window.removeEventListener("popstate", onPop);
+    }, []);
+    const mounted = useRef(true);
+    useEffect(
+        () => () => {
+            mounted.current = false;
+        },
+        [],
+    );
+    const leave = (to: string) => {
+        if (to !== "back") return go(to);
+        leaving.current = true;
+        window.history.go(-2);
+        // Opened straight on the editor, with nowhere to go back to: the list
+        window.setTimeout(() => mounted.current && router.push(BASE), 600);
+    };
+
     /* ── Saving ───────────────────────────────────────────────────────── */
 
     const write = (nextStatus: InvoiceStatus, notify: boolean) => {
@@ -222,8 +302,8 @@ export const DraftProvider = ({
             activity(base ? "Updated invoice" : nextStatus === 0 ? "Created invoice as draft" : "Created invoice"),
             ...(notify ? [activity(`Sent invoice to ${draft.contactEmail}`)] : []),
         ];
-        // The store re-derives unpaid / partial / overdue / paid from the
-        // payments and due dates, as the real Save Changes does
+        // The real editor shows "Saving..." / "Updating..." while it saves
+        setSaving(true);
         if (base) updateInvoice(base.id, { ...data, activities });
         else createInvoice({ ...data, activities });
         go(BASE);
@@ -231,18 +311,24 @@ export const DraftProvider = ({
 
     const api: Api = {
         draft,
+        base,
         problems,
         showErrors,
         can,
         status,
         isNew: draft.id === null,
         paidTotal,
+        selected,
+        setSelected,
         set: (key, value) => update((d) => ({ ...d, [key]: value })),
         setInvoiceDate: (date) => update((d) => ({ ...d, invoiceDate: date, renewalDate: plusYear(date) || d.renewalDate })),
         setClient: (providerId) => {
             update((d) => withClient(d, providerId, invoices));
             // The real editor puts the client in the address on a new invoice
-            if (!base && providerId) window.history.pushState(null, "", `${window.location.pathname}?provider_id=${providerId}`);
+            if (!base && providerId) {
+                window.history.replaceState(window.history.state, "", `${window.location.pathname}?provider_id=${providerId}`);
+                if (guarded.current) here.current = window.location.href;
+            }
         },
         addItem: () => {
             const item = newItem();
@@ -272,22 +358,39 @@ export const DraftProvider = ({
                     ids.includes(i.id) ? { ...i, unitPrice: 0, placements: i.placements.map((p) => ({ ...p, discount: 0 })) } : i,
                 ),
             ),
-        // Deleting every item also clears the fee
-        removeItems: (ids) =>
+        // Deleting clears the selection; deleting every item also clears
+        // the fee
+        removeItems: (ids) => {
             update((d) => {
                 const items = d.items.filter((i) => !ids.includes(i.id));
-                const empty = !items.some((i) => i.productId);
-                return { ...d, items, ...(empty && { fee: 0, feeNote: "" }) };
+                return { ...d, items, ...(items.length === 0 && { fee: 0 }) };
+            });
+            setSelected([]);
+        },
+        swapItems: (a, b) =>
+            patchItems((items) => {
+                const ia = items.findIndex((i) => i.id === a);
+                const ib = items.findIndex((i) => i.id === b);
+                if (ia < 0 || ib < 0 || ia === ib) return items;
+                const next = [...items];
+                [next[ia], next[ib]] = [next[ib], next[ia]];
+                return next;
             }),
         updateItem: (id, patch) => mapItem(id, (i) => ({ ...i, ...patch })),
         setProduct: (id, productId) => mapItem(id, (i) => withProduct(i, productId)),
         setStartDate: (id, date) => mapItem(id, (i) => withStartDate(i, date)),
-        addPlacement: (itemId, values) =>
-            mapItem(itemId, (i) => ({ ...i, placements: [...i.placements, { ...newPlacement(), ...values }] })),
+        addPlacements: (itemId, values) =>
+            mapItem(itemId, (i) =>
+                respreadIfSelected(itemId, { ...i, placements: [...i.placements, ...values.map((v) => ({ ...newPlacement(), ...v }))] }),
+            ),
         removePlacement: (itemId, pid) => mapItem(itemId, (i) => ({ ...i, placements: i.placements.filter((p) => p.id !== pid) })),
-        updatePlacement: (itemId, pid, patch) =>
-            mapItem(itemId, (i) => ({ ...i, placements: i.placements.map((p) => (p.id === pid ? { ...p, ...patch } : p)) })),
-        applyDiscount: (amount, itemIds) => update((d) => ({ ...d, items: spreadDiscount(d, amount, itemIds) })),
+        editPlacement: (itemId, pid, fields) =>
+            mapItem(itemId, (i) =>
+                respreadIfSelected(itemId, { ...i, placements: i.placements.map((p) => (p.id === pid ? { ...p, ...fields } : p)) }),
+            ),
+        setPlacementDiscount: (itemId, pid, discount) =>
+            mapItem(itemId, (i) => ({ ...i, placements: i.placements.map((p) => (p.id === pid ? { ...p, discount } : p)) })),
+        applyDiscount: (disc, itemIds) => update((d) => ({ ...d, items: spreadDiscount(d, disc, itemIds) })),
         clearDiscounts: () =>
             patchItems((items) => items.map((i) => ({ ...i, placements: i.placements.map((p) => ({ ...p, discount: 0 })) }))),
         // Upon receipt / 30 days set their due date from the invoice date;
@@ -314,14 +417,15 @@ export const DraftProvider = ({
         recomputeTerms: () => patchTerms((d) => recomputeTerms(d)),
         save: (action, opts) => {
             const run: Check = action === "draft" ? "draft" : action === "send" ? (status === 0 ? "send" : "unpaid") : checkFor(status);
-            const found = validate(draft, run, paidTotal);
+            const found = validate(draft, run, { paidTotal, status });
             if (problemCount(found) > 0) {
                 setCheck(run);
                 setShowErrors(true);
+                setToast({ key: Date.now(), count: problemCount(found) });
                 return false;
             }
             const notify = action === "send" && !!opts?.notify;
-            write(action === "draft" ? 0 : action === "send" ? 2 : status, notify);
+            write(savedStatus(action, status, draft, paidTotal), notify);
             return true;
         },
         cancel: () => setExitOpen(true),
@@ -342,12 +446,23 @@ export const DraftProvider = ({
                             if (!draft.providerId) {
                                 setCheck("draft");
                                 setShowErrors(true);
+                                setToast({ key: Date.now(), count: problemCount(validate(draft, "draft", { paidTotal, status })) });
                                 return;
                             }
                             write(status, false);
                         },
                     }}
-                    secondary={{ label: "Discard", onClick: () => go(BASE) }}
+                    // Discard leaves without saving, so with changes it asks
+                    // "Leave Invoice Tool?" next, as the real editor's route
+                    // guard does
+                    secondary={{
+                        label: "Discard",
+                        onClick: () => {
+                            setExitOpen(false);
+                            if (dirty) setLeaveTo(BASE);
+                            else go(BASE);
+                        },
+                    }}
                     onClose={() => setExitOpen(false)}
                 />
             )}
@@ -355,10 +470,21 @@ export const DraftProvider = ({
                 <Dialog
                     title="Leave Invoice Tool?"
                     body="Leave Invoice Tool? Your changes will not be saved."
-                    primary={{ label: "Leave", onClick: () => go(leaveTo) }}
+                    primary={{ label: "Leave", onClick: () => leave(leaveTo) }}
                     onClose={() => setLeaveTo(null)}
                 />
             )}
+            {toast && <ErrorToast key={toast.key} count={toast.count} onClose={closeToast} />}
+            {saving &&
+                createPortal(
+                    <div className="fixed inset-0 z-[1300] grid place-items-center bg-slate-900/30 p-4 font-inter antialiased" role="status">
+                        <div className="flex items-center gap-3 rounded-2xl bg-white px-6 py-5 text-sm font-semibold text-slate-800 shadow-2xl">
+                            <span className="size-5 animate-spin rounded-full border-2 border-slate-200 border-t-cobalt-500" aria-hidden />
+                            {base ? "Updating..." : "Saving..."}
+                        </div>
+                    </div>,
+                    document.body,
+                )}
         </Ctx.Provider>
     );
 };

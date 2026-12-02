@@ -149,7 +149,7 @@ export function draftInvoicePdf(d: Draft, { isNew, paidTotal }: { isNew: boolean
     const totals: { label: string; value: string; color?: RGB; bold?: boolean }[] = [];
     if (disc > 0 || fee > 0) totals.push({ label: "Subtotal", value: money(subtotal(d)) });
     if (disc > 0) totals.push({ label: "Discounts", value: `– ${money(disc)}`, color: FERN });
-    if (fee > 0) totals.push({ label: d.feeNote || "Fee", value: `+ ${money(fee)}`, color: ROMAN });
+    if (fee > 0) totals.push({ label: "Fees", value: `+ ${money(fee)}`, color: ROMAN });
     totals.push({ label: "Total", value: money(total), bold: true });
     if (paidTotal > 0) totals.push({ label: "Paid", value: `– ${money(paidTotal)}`, color: FERN });
     ensure(22 + totals.length * 18 + 30);

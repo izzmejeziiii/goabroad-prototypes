@@ -42,9 +42,10 @@ export const Section = ({
 );
 
 /** Bill to, as the real editor has it: the client account comes from the
-    dropdown, and the Billed to name and address are free text. They fill in
-    from the client but can be typed over to bill someone else (a parent
-    company, a university office…); "Use client's details" puts them back. */
+    dropdown, and the Billed to name and address are free text. Picking a
+    client fills them with its billing details; they can then be typed over
+    to bill someone else (a parent company, a university office…), and "Use
+    client's details" puts them back. */
 export const BillTo = () => {
     // Always editable, as in the real header
     const { draft, set } = useDraft();
@@ -195,7 +196,7 @@ export const MessageBox = ({ rows = 3 }: { rows?: number }) => {
             rows={rows}
             className={clsx(inputClass, "resize-y")}
             value={draft.message}
-            placeholder="Optional. Printed on the invoice and in the email, e.g. Thank you for advertising with GoAbroad!"
+            placeholder="Type here to add a message to this invoice"
             onChange={(e) => set("message", e.target.value)}
         />
     );
@@ -207,17 +208,23 @@ export const MessageBox = ({ rows = 3 }: { rows?: number }) => {
     product (opened, then closed or left for another) is dropped, so no
     blank "New item" rows linger. */
 export const ItemsEditor = () => {
-    const { draft, addItem, removeItem, can, isNew } = useDraft();
+    const { draft, addItem, removeItem, swapItems, selected, setSelected, can, isNew } = useDraft();
     const [editingId, setEditingId] = useState<string | null>(isNew ? (draft.items[0]?.id ?? null) : null);
-    const [selected, setSelected] = useState<string[]>([]);
     // Accordion: items start open; ids here are collapsed
     const [collapsed, setCollapsed] = useState<string[]>([]);
+    // Drag and drop (InvoiceBody): drafts, pending and unpaid invoices with
+    // more than one item; dropping one item on another swaps the two
+    const [dragId, setDragId] = useState<string | null>(null);
+    const [overId, setOverId] = useState<string | null>(null);
     const blank = (item: (typeof draft.items)[number]) => !item.productId && item.placements.length === 0;
     const isBlank = (id: string | null) => {
         const item = draft.items.find((i) => i.id === id);
         return !!item && blank(item);
     };
     const shown = draft.items.filter((i) => !blank(i) || i.id === editingId);
+    const reorderable = can.reorder && shown.length > 1;
+    // Select all ticks every item (the open one too), as the real bar does
+    const allIds = shown.map((i) => i.id);
     const readIds = shown.filter((i) => i.id !== editingId).map((i) => i.id);
     // Only items with placements fold; a no-placement product is one line
     const foldIds = shown
@@ -225,6 +232,10 @@ export const ItemsEditor = () => {
         .map((i) => i.id);
     // Drop selections of items that were removed
     const liveSelected = selected.filter((id) => draft.items.some((i) => i.id === id));
+    const endDrag = () => {
+        setDragId(null);
+        setOverId(null);
+    };
 
     const open = (id: string | null) => {
         if (editingId && editingId !== id && isBlank(editingId)) removeItem(editingId);
@@ -247,8 +258,6 @@ export const ItemsEditor = () => {
         <section id={SECTION_IDS.items} className="scroll-mt-28 border-t border-slate-200 px-8 py-7">
             <ItemsToolbar
                 count={draft.items.filter((i) => i.productId).length}
-                selected={liveSelected}
-                clearSelection={() => setSelected([])}
                 onAdd={add}
                 allExpanded={foldIds.every((id) => !collapsed.includes(id))}
                 onExpandAll={foldIds.length > 0 ? (expand) => setCollapsed(expand ? [] : foldIds) : undefined}
@@ -260,8 +269,8 @@ export const ItemsEditor = () => {
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4">
                 {readIds.length > 0 && (
                     <ItemsHeader
-                        allSelected={readIds.length > 0 && readIds.every((id) => liveSelected.includes(id))}
-                        onSelectAll={(checked) => setSelected(checked ? readIds : [])}
+                        allSelected={allIds.every((id) => liveSelected.includes(id))}
+                        onSelectAll={(checked) => setSelected(checked ? allIds : [])}
                         disabled={!can.items}
                     />
                 )}
@@ -272,7 +281,30 @@ export const ItemsEditor = () => {
                         </p>
                     )}
                     {shown.map((item, i) => (
-                        <div key={item.id} id={`item-${item.id}`} className={clsx("scroll-mt-48", editingId === item.id ? "py-3" : "py-1")}>
+                        <div
+                            key={item.id}
+                            id={`item-${item.id}`}
+                            data-item-row
+                            className={clsx(
+                                "scroll-mt-48 rounded-lg",
+                                editingId === item.id ? "py-3" : "py-1",
+                                dragId === item.id && "opacity-50",
+                                overId === item.id && dragId !== item.id && "outline outline-2 -outline-offset-2 outline-cobalt-500/60",
+                            )}
+                            {...(reorderable &&
+                                dragId && {
+                                    onDragOver: (e: React.DragEvent) => {
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = "move";
+                                        if (overId !== item.id) setOverId(item.id);
+                                    },
+                                    onDrop: (e: React.DragEvent) => {
+                                        e.preventDefault();
+                                        if (dragId !== item.id) swapItems(dragId, item.id);
+                                        endDrag();
+                                    },
+                                })}
+                        >
                             <ItemBlock
                                 item={item}
                                 n={i + 1}
@@ -280,12 +312,16 @@ export const ItemsEditor = () => {
                                 onEdit={() => open(item.id)}
                                 onDone={() => open(null)}
                                 selected={liveSelected.includes(item.id)}
-                                onSelect={(checked) =>
-                                    setSelected((s) => (checked ? [...s, item.id] : s.filter((x) => x !== item.id)))
-                                }
+                                onSelect={(checked) => setSelected((s) => (checked ? [...s, item.id] : s.filter((x) => x !== item.id)))}
                                 expanded={!collapsed.includes(item.id)}
-                                onToggle={() =>
-                                    setCollapsed((c) => (c.includes(item.id) ? c.filter((x) => x !== item.id) : [...c, item.id]))
+                                onToggle={() => setCollapsed((c) => (c.includes(item.id) ? c.filter((x) => x !== item.id) : [...c, item.id]))}
+                                drag={
+                                    reorderable
+                                        ? {
+                                              onStart: () => setDragId(item.id),
+                                              onEnd: endDrag,
+                                          }
+                                        : undefined
                                 }
                             />
                         </div>

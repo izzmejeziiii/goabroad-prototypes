@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { ChevronDown } from "lucide-react";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 /* The redesign's look, borrowed from /invoice-tool: Inter, slate text, white
    cards on the slate page, slate-50 side panels, uppercase slate-500 labels,
@@ -83,36 +83,59 @@ export const Select = ({
     </div>
 );
 
-/** A dollar amount field: "$" inside, right-aligned tabular figures. */
+/** A dollar amount field: "$" inside, right-aligned tabular figures. Like
+    the real editor's number fields it takes cents and negative amounts:
+    what's typed stays as typed ("250.", "-") until the field loses focus. */
 export const MoneyInput = ({
     value,
     onChange,
     dense,
     invalid,
     className,
+    onFocus,
+    onBlur,
     ...rest
 }: {
     value: number;
     onChange: (n: number) => void;
     dense?: boolean;
     invalid?: boolean;
-} & Omit<ComponentPropsWithoutRef<"input">, "value" | "onChange">) => (
-    <div className={clsx("relative", className)}>
-        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">$</span>
-        <input
-            {...rest}
-            inputMode="decimal"
-            aria-invalid={invalid || undefined}
-            value={Number.isFinite(value) && value !== 0 ? String(value) : ""}
-            placeholder="0.00"
-            onChange={(e) => {
-                const n = parseFloat(e.target.value.replace(/[^0-9.]/g, ""));
-                onChange(Number.isNaN(n) ? 0 : Math.round(n * 100) / 100);
-            }}
-            className={clsx(dense ? cellInput : inputClass, "pl-6 text-right tabular-nums")}
-        />
-    </div>
-);
+} & Omit<ComponentPropsWithoutRef<"input">, "value" | "onChange">) => {
+    const asText = (n: number) => (Number.isFinite(n) && n !== 0 ? String(n) : "");
+    // null while not being typed in
+    const [text, setText] = useState<string | null>(null);
+    return (
+        <div className={clsx("relative", className)}>
+            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">$</span>
+            <input
+                {...rest}
+                inputMode="decimal"
+                aria-invalid={invalid || undefined}
+                value={text ?? asText(value)}
+                placeholder="0.00"
+                onFocus={(e) => {
+                    setText(asText(value));
+                    onFocus?.(e);
+                }}
+                onBlur={(e) => {
+                    setText(null);
+                    onBlur?.(e);
+                }}
+                onChange={(e) => {
+                    // Digits, one leading minus, one decimal point
+                    const clean = e.target.value
+                        .replace(/[^0-9.-]/g, "")
+                        .replace(/(?!^)-/g, "")
+                        .replace(/(\..*)\./g, "$1");
+                    setText(clean);
+                    const n = parseFloat(clean);
+                    onChange(Number.isNaN(n) ? 0 : Math.round(n * 100) / 100);
+                }}
+                className={clsx(dense ? cellInput : inputClass, "pl-6 text-right tabular-nums")}
+            />
+        </div>
+    );
+};
 
 export const DateInput = ({
     dense,

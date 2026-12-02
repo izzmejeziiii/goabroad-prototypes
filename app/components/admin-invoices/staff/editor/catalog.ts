@@ -31,6 +31,7 @@ const PRODUCT_META: Record<number, { directory_id: number; duration: Duration }>
     44: { directory_id: 1, duration: { type: "year", value: 1 } },
     53: { directory_id: 2, duration: { type: "month", value: 3 } },
     61: { directory_id: 2, duration: { type: "month", value: 3 } },
+    72: { directory_id: 1, duration: { type: "year", value: 1 } },
 };
 
 /** search_criteria_value of a product sold per placement (non-zero). */
@@ -40,13 +41,18 @@ const HAS_PLACEMENT = 14;
     once, with no placements to add. */
 export const NO_PLACEMENT_PRODUCTS = [4];
 
+/** Products whose Ad Placement is "Online" (search_criteria_value 32768):
+    the placement drawer has no Location list and shows a ticked, disabled
+    "Online" box instead (PlacementDrawer.js). */
+export const ONLINE_PRODUCTS = [72];
+
 /** /invoices/product-items: context.state.ad_types. */
 export const AD_TYPES = productItems.map((p) => ({
     id: p.value,
     item_name: p.label,
     cost: p.cost,
     directory_id: PRODUCT_META[p.value]?.directory_id ?? 1,
-    search_criteria_value: NO_PLACEMENT_PRODUCTS.includes(p.value) ? 0 : HAS_PLACEMENT,
+    search_criteria_value: NO_PLACEMENT_PRODUCTS.includes(p.value) ? 0 : ONLINE_PRODUCTS.includes(p.value) ? 32768 : HAS_PLACEMENT,
     duration: PRODUCT_META[p.value]?.duration ?? ({ type: "open", value: "" } as Duration),
 }));
 

@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { AlertCircle, ChevronDown, Copy, PackageCheck, Pencil, Trash2 } from "lucide-react";
+import { AlertCircle, ChevronDown, Copy, GripVertical, PackageCheck, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { mdyLong, money } from "../format";
 import { useCompact } from "./density";
@@ -38,10 +38,38 @@ const range = (item: DraftItem) => {
 
 /** "Argentina, Bolivia +5 more" for a collapsed item. */
 const whereSummary = (item: DraftItem) => {
-    const names = [...new Set(item.placements.map((p) => p.location || p.type).filter(Boolean))];
+    const names = [...new Set(item.placements.map((p) => p.location || (p.online ? "Online" : "") || p.type).filter(Boolean))];
     if (names.length <= 2) return names.join(", ");
     return `${names.slice(0, 2).join(", ")} +${names.length - 2} more`;
 };
+
+/** Drag-to-reorder callbacks, when the invoice allows it. */
+export type ItemDrag = { onStart: () => void; onEnd: () => void };
+
+/** The grip in the row's left gutter: drag it onto another item to swap
+    the two. */
+const DragHandle = ({ n, drag }: { n: number; drag: ItemDrag }) => (
+    <span
+        draggable
+        role="button"
+        tabIndex={-1}
+        aria-label={`Drag item ${n} to reorder`}
+        title="Drag onto another item to swap them"
+        onClick={(e) => e.stopPropagation()}
+        onDragStart={(e) => {
+            e.stopPropagation();
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(n));
+            const row = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-item-row]");
+            if (row) e.dataTransfer.setDragImage(row, 24, 24);
+            drag.onStart();
+        }}
+        onDragEnd={drag.onEnd}
+        className="absolute left-0 top-4 grid h-6 w-4 cursor-grab place-items-center text-slate-300 transition-colors hover:text-slate-600 active:cursor-grabbing"
+    >
+        <GripVertical className="size-4" />
+    </span>
+);
 
 export const ItemRead = ({
     item,
@@ -51,6 +79,7 @@ export const ItemRead = ({
     onSelect,
     expanded,
     onToggle,
+    drag,
 }: {
     item: DraftItem;
     n: number;
@@ -60,6 +89,7 @@ export const ItemRead = ({
     /** Placements shown (accordion open). */
     expanded: boolean;
     onToggle: () => void;
+    drag?: ItemDrag;
 }) => {
     const { problems, showErrors, can } = useDraft();
     const compact = useCompact();
@@ -76,11 +106,12 @@ export const ItemRead = ({
     return (
         <div
             className={clsx(
-                "group rounded-lg px-4 py-4 transition-colors",
+                "group relative rounded-lg px-4 py-4 transition-colors",
                 selected ? "bg-cobalt-500/[0.06]" : "hover:bg-white",
                 (problem || badPlacement) && "bg-roman-200/20",
             )}
         >
+            {drag && <DragHandle n={n} drag={drag} />}
             {/* The header toggles the placements; Edit opens the item */}
             <div
                 {...(foldable && {
@@ -197,8 +228,20 @@ export const ItemRead = ({
 
 /* ── Edit mode ────────────────────────────────────────────────────────── */
 
-export const ItemEdit = ({ item, n, onDone }: { item: DraftItem; n: number; onDone: () => void }) => {
-    const { setStartDate, updateItem, duplicateItem, removeItem, problems, showErrors } = useDraft();
+export const ItemEdit = ({
+    item,
+    n,
+    onDone,
+    selected,
+    onSelect,
+}: {
+    item: DraftItem;
+    n: number;
+    onDone: () => void;
+    selected: boolean;
+    onSelect: (checked: boolean) => void;
+}) => {
+    const { setStartDate, updateItem, duplicateItem, removeItem, problems, showErrors, can } = useDraft();
     const [confirmRemove, setConfirmRemove] = useState(false);
     const compact = useCompact();
     const problem = showErrors ? problems.itemsById[item.id] : undefined;
@@ -209,9 +252,21 @@ export const ItemEdit = ({ item, n, onDone }: { item: DraftItem; n: number; onDo
 
     return (
         <section aria-label={`Editing item ${n}`} className="rounded-xl border border-slate-200 bg-white">
+            {/* Tickable like every other item, for the bar's bulk actions */}
+            <label className="flex w-fit cursor-pointer items-center gap-3 px-5 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <input
+                    type="checkbox"
+                    aria-label={`Select item ${n}`}
+                    checked={selected}
+                    disabled={!can.items}
+                    onChange={(e) => onSelect(e.target.checked)}
+                    className="size-4 shrink-0 cursor-pointer accent-cobalt-500"
+                />
+                Item {n}
+            </label>
             <div
                 className={clsx(
-                    "grid gap-4 p-5",
+                    "grid gap-4 p-5 pt-3",
                     // Product | Runs | Price each on one row (Runs sized to fit
                     // both dates). A product with no placements: Product on its
                     // own row, then Runs | Price | Discount under it
@@ -317,6 +372,7 @@ const ItemBlock = ({
     onSelect,
     expanded,
     onToggle,
+    drag,
 }: {
     item: DraftItem;
     n: number;
@@ -327,11 +383,12 @@ const ItemBlock = ({
     onSelect: (checked: boolean) => void;
     expanded: boolean;
     onToggle: () => void;
+    drag?: ItemDrag;
 }) =>
     editing ? (
-        <ItemEdit item={item} n={n} onDone={onDone} />
+        <ItemEdit item={item} n={n} onDone={onDone} selected={selected} onSelect={onSelect} />
     ) : (
-        <ItemRead item={item} n={n} onEdit={onEdit} selected={selected} onSelect={onSelect} expanded={expanded} onToggle={onToggle} />
+        <ItemRead item={item} n={n} onEdit={onEdit} selected={selected} onSelect={onSelect} expanded={expanded} onToggle={onToggle} drag={drag} />
     );
 
 export default ItemBlock;

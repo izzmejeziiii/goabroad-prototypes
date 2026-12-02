@@ -1,6 +1,6 @@
 import { DEMO_TODAY, productItems, providers } from "../data";
 import { parseDate, isoDate, today } from "../format";
-import { AD_TYPES, NO_PLACEMENT_PRODUCTS, directoryName, latestInvoiceOf } from "../staff/editor/catalog";
+import { AD_TYPES, NO_PLACEMENT_PRODUCTS, ONLINE_PRODUCTS, directoryName, latestInvoiceOf } from "../staff/editor/catalog";
 import { addBusinessDays, computeEndDate, dateFormatter } from "../staff/editor/utils";
 import type { Invoice, InvoiceStatus, SaleType } from "../types";
 
@@ -15,6 +15,8 @@ export type DraftPlacement = {
     location: string;
     type: string;
     timing: string;
+    /** An "Online" placement (products whose Ad Placement is Online). */
+    online?: boolean;
     discount: number;
 };
 
@@ -47,9 +49,8 @@ export type Draft = {
     renewalDate: string;
     saleType: SaleType;
     items: DraftItem[];
-    /** Flat fee added to the invoice ("Total Fees"). */
+    /** Flat fee added to the invoice ("Total Fees", the upcharge). */
     fee: number;
-    feeNote: string;
     terms: TermsOption;
     /** The due date for Upon receipt / 30 days. Set when the option is
         picked, then editable ("Payment Due Date" in the real editor). */
@@ -86,6 +87,10 @@ export const noPlacements = (id: number | null) => id !== null && NO_PLACEMENT_P
 
 /** What the API calls that one hidden placement. */
 export const NO_PLACEMENT = "No Placement";
+
+/** A product whose Ad Placement is "Online": its placements are Online,
+    with no location to pick (the real drawer's ticked "Online" box). */
+export const isOnline = (id: number | null) => id !== null && ONLINE_PRODUCTS.includes(id);
 
 /** The end date the real editor sets when the start date is picked
     (computeEndDate with the product's duration; an open one ends on the
@@ -135,7 +140,7 @@ export const withStartDate = (item: DraftItem, startDate: string): DraftItem => 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export const placementLabel = (p: DraftPlacement) =>
-    [p.location, p.type, p.timing].filter(Boolean).join(" · ");
+    [p.location, p.online ? "Online" : "", p.type, p.timing].filter(Boolean).join(" · ");
 
 export const lineTotal = (item: DraftItem, p: DraftPlacement) => r2(item.unitPrice - p.discount);
 export const itemGross = (item: DraftItem) => r2(item.unitPrice * item.placements.length);
@@ -190,12 +195,15 @@ export const buildTerms = (d: Draft, count: number): DraftTerm[] => {
     });
 };
 
-/** recomputePaymentTerms: puts any difference from the total on the last term. */
+/** recomputePaymentTerms: puts any difference from the total on the last
+    term, and clears the "typed by hand" marks, so later changes to the items
+    re-split every unpaid term again. */
 export const recomputeTerms = (d: Draft): DraftTerm[] => {
     let balance = invoiceTotal(d);
     return d.customTerms.map((t, i) => {
         balance = r2(balance - t.amount);
-        return i === d.customTerms.length - 1 && balance !== 0 ? { ...t, amount: r2(t.amount + balance) } : t;
+        const amount = i === d.customTerms.length - 1 && balance !== 0 ? r2(t.amount + balance) : t.amount;
+        return { ...t, amount, edited: false };
     });
 };
 
@@ -205,29 +213,100 @@ export const schedule = (d: Draft): DraftTerm[] =>
         ? d.customTerms
         : [{ id: "single", dueDate: d.dueDate, amount: invoiceTotal(d), paid: d.customTerms[0]?.paid ?? 0 }];
 
-/* ── Spreading a discount over placements ("$100" or "10%") ──────────── */
+/* ── Discount and upcharge (ManageDiscount / ApplyUpCharge) ───────────── */
 
-export const parseAdjust = (raw: string, base: number): number | null => {
-    const s = raw.trim();
-    if (!s) return null;
-    const pct = s.endsWith("%");
-    const n = parseFloat(s.replace(/[$%,\s]/g, ""));
-    if (Number.isNaN(n) || n < 0) return null;
-    return r2(pct ? (base * n) / 100 : n);
+/** "$100" or "10%", as the real Add Discount field takes it. */
+export type DiscountValue = { dollar: boolean; value: number };
+
+/** ManageDiscount's rules: "$" and a whole or 2-decimal amount, or a
+    percent of at most two whole digits ("5%", "12.5%"; "100%" isn't
+    taken). */
+export const parseDiscount = (raw: string): DiscountValue | null => {
+    if (/^[$]\d+(\.\d{1,2})?$/.test(raw)) return { dollar: true, value: parseFloat(raw.slice(1)) };
+    if (/^[^$]\d?(\.\d{1,2})?%$/.test(raw)) {
+        const value = parseFloat(raw.slice(0, -1));
+        return Number.isNaN(value) ? null : { dollar: false, value };
+    }
+    return null;
 };
 
-/** Spreads an invoice-wide discount across every placement in proportion
-    to its price, the remainder on the last one. */
-export const spreadDiscount = (d: Draft, amount: number, itemIds?: string[]): DraftItem[] => {
-    const scope = itemIds ? d.items.filter((i) => itemIds.includes(i.id)) : d.items;
-    const gross = scope.reduce((s, i) => s + itemGross(i), 0);
+/** ApplyUpCharge's rules: "$" and an amount, or a percent of the subtotal,
+    up to 2 decimals (0 is allowed, which removes it). Returns dollars. */
+export const parseUpcharge = (raw: string, subtotal: number): number | null => {
+    const re = /(^\s*^[$](?=.*[0-9])\d*(?:\.\d{1,2})?\s*$)|(^\s*(?=.*[0-9])\d*(?:\.\d{1,2})?\s*%{1}$)/;
+    if (!re.test(raw)) return null;
+    const n = parseFloat(raw.replace(/[$%\s]/g, ""));
+    if (Number.isNaN(n)) return null;
+    return r2(raw.trim().endsWith("%") ? (subtotal * n) / 100 : n);
+};
+
+/** ManageDiscount on the selected items (those with placements). A dollar
+    discount is shared across the items by their price (each item's price ÷
+    the selected items' prices, the remainder on the last item), then split
+    evenly over each item's placements (the remainder on the last one). A
+    percent takes that percent off every placement. No cap, as in the
+    original: a discount bigger than the items makes their totals negative. */
+export const spreadDiscount = (d: Draft, disc: DiscountValue, itemIds: string[]): DraftItem[] => {
+    const selected = d.items.filter((i) => itemIds.includes(i.id));
+    const prices = selected.reduce((s, i) => s + i.unitPrice, 0);
+    const targets = selected.filter((i) => i.placements.length > 0);
+    const share = disc.dollar && prices ? disc.value / prices : 0;
+    let given = 0;
+    const next = new Map<string, DraftPlacement[]>();
+    targets.forEach((item, k) => {
+        let itemDisc = 0;
+        if (k === targets.length - 1) itemDisc = r2(disc.value - given);
+        else {
+            itemDisc = disc.dollar ? r2(share * item.unitPrice) : r2(item.unitPrice * (disc.value / 100));
+            given += itemDisc;
+        }
+        const n = item.placements.length;
+        let split = 0;
+        next.set(
+            item.id,
+            item.placements.map((p, idx) => {
+                let v: number;
+                if (!disc.dollar) v = r2(item.unitPrice * (disc.value / 100));
+                else if (idx === n - 1) v = r2(itemDisc - split);
+                else {
+                    v = r2(itemDisc / n);
+                    split += v;
+                }
+                return { ...p, discount: v };
+            }),
+        );
+    });
+    return d.items.map((i) => (next.has(i.id) ? { ...i, placements: next.get(i.id)! } : i));
+};
+
+/** updatePlacementDiscount: after a placement is added to or changed on a
+    selected item, the item's discount is spread evenly over all its
+    placements again (rounded down, the remainder on the last). */
+export const respreadDiscount = (item: DraftItem): DraftItem => {
+    const total = itemDiscount(item);
+    const n = item.placements.length;
+    if (!n) return item;
+    const rest = (Math.floor(total * 100) % n) / 100;
+    return {
+        ...item,
+        placements: item.placements.map((p, idx) => ({
+            ...p,
+            discount: idx === n - 1 ? Math.floor((total / n + rest) * 100) / 100 : Math.floor((total / n) * 100) / 100,
+        })),
+    };
+};
+
+/** An invoice-level discount on a stored invoice (no per-placement
+    amounts), spread over its placements by price when it loads. */
+const spreadStoredDiscount = (d: Draft, amount: number): DraftItem[] => {
+    const gross = d.items.reduce((s, i) => s + itemGross(i), 0);
     if (gross <= 0) return d.items;
-    const all = scope.flatMap((i) => i.placements.map((p) => ({ itemId: i.id, pid: p.id, price: i.unitPrice })));
-    let left = Math.min(amount, gross);
+    const all = d.items.flatMap((i) => i.placements.map((p) => ({ pid: p.id, price: i.unitPrice })));
+    let left = amount;
     const share = new Map<string, number>();
     all.forEach((row, idx) => {
         const v = idx === all.length - 1 ? r2(left) : r2((amount * row.price) / gross);
-        share.set(row.pid, Math.min(v, row.price));
+        share.set(row.pid, v);
         left = r2(left - v);
     });
     return d.items.map((i) => ({
@@ -238,14 +317,18 @@ export const spreadDiscount = (d: Draft, amount: number, itemIds?: string[]): Dr
 
 /* ── Validation ───────────────────────────────────────────────────────
    The real editor's checks (InvoiceCTAs), per what the save does:
-   - "draft": saving as a draft only needs a client.
-   - "send" (from draft, due dates against the invoice date) and "unpaid"
-     (pending / unpaid invoices, due dates against today): run dates set
-     and in order, due dates set and not before the reference date, every
-     installment above $0, the schedule adding up to the total, and no more
-     paid than the total.
-   - "partial": due dates set, unpaid ones not before today or the invoice
-     date; no more paid than the total.
+   - "draft": saving as a draft only needs a client (validateProvider).
+   - "send" (Save & Send on a draft, handleDraft): due dates not before the
+     invoice date; run dates set and the end not before the start; amounts.
+   - "unpaid" (Save & Send / Save Changes on pending and unpaid invoices,
+     handlePending / handleUnpaid): due dates not before today; run dates
+     set (their order isn't checked); amounts, except on a pending invoice
+     that already has payments.
+     Amounts (validateAmountsDue), on a saved invoice or for installments:
+     every payment above $0, adding up to the total, no more paid than the
+     total. A new invoice on Upon receipt / 30 days has nothing to check.
+   - "partial": installments have due dates, unpaid ones not before today or
+     the invoice date; no more paid than the total.
    - "overdue": no more paid than the total.
    - "paid": paid exactly the total. */
 
@@ -260,51 +343,79 @@ export type Problems = {
 
 const isBefore = (a: string, b: string) => !!a && !!b && a.slice(0, 10) < b.slice(0, 10);
 
-export const validate = (d: Draft, check: Check, paidTotal = 0): Problems => {
+export const validate = (
+    d: Draft,
+    check: Check,
+    { paidTotal = 0, status = 0 }: { paidTotal?: number; status?: InvoiceStatus } = {},
+): Problems => {
     const out: Problems = { placements: {}, itemsById: {} };
     if (!d.providerId) out.client = "Choose the client this invoice is for.";
     if (check === "draft") return out;
 
     const total = invoiceTotal(d);
-    const terms = schedule(d);
     const termIssue = (msg: string) => (out.terms ??= msg);
+    const tooMuchPaid = (paid: number) => paid > total + 0.009 && termIssue("The invoice total can't be less than what's already been paid.");
 
     if (check === "send" || check === "unpaid") {
+        // validateDueDates: against the invoice date, or today
         const ref = check === "send" ? d.invoiceDate : isoDate(today());
         const refWord = check === "send" ? "the invoice date" : "today";
-        // An item nobody has touched (no product, no placements) isn't saved
+        if (d.terms === "custom")
+            d.customTerms.forEach((t) => {
+                if (!t.dueDate) termIssue("Every payment needs a due date.");
+                else if (t.amount !== t.paid && t.amount > 0 && isBefore(t.dueDate, ref)) termIssue(`Due dates can't be before ${refWord}.`);
+            });
+        else if (isBefore(d.dueDate, ref)) termIssue(`The payment due date can't be before ${refWord}.`);
+
+        // validateEndDates. An item nobody has touched (no product, no
+        // placements) isn't saved, so it isn't checked
         d.items
             .filter((i) => i.productId || i.placements.length)
             .forEach((i) => {
                 if (!i.startDate || !i.endDate) out.itemsById[i.id] = "Set the start and end dates.";
-                else if (isBefore(i.endDate, i.startDate)) out.itemsById[i.id] = "The end date is before the start date.";
-                if (!noPlacements(i.productId))
-                    i.placements.forEach((p) => {
-                        if (!p.location && !p.type && !p.timing) out.placements[p.id] = "Choose a type, timing or location.";
-                    });
+                else if (check === "send" && isBefore(i.endDate, i.startDate)) out.itemsById[i.id] = "The end date is before the start date.";
             });
-        terms.forEach((t) => {
-            if (!t.dueDate) termIssue("Every payment needs a due date.");
-            else if (t.amount !== t.paid && t.amount > 0 && isBefore(t.dueDate, ref))
-                termIssue(`Due dates can't be before ${refWord}.`);
-        });
-        if (d.terms === "custom" && terms.some((t) => !(t.amount > 0))) termIssue("Every payment needs to be more than $0.");
-        if (d.terms === "custom" && Math.abs(termsTotal(d) - total) > 0.009)
-            termIssue("The payments need to add up to the invoice total.");
+
+        // validateAmountsDue
+        const skipAmounts = check === "unpaid" && status === 1 && paidTotal > 0;
+        if (!skipAmounts && (d.id !== null || d.terms === "custom")) {
+            const terms = schedule(d);
+            if (terms.some((t) => !(t.amount > 0))) termIssue("Every payment needs to be more than $0.");
+            if (Math.abs(terms.reduce((s, t) => s + (Number(t.amount) || 0), 0) - total) > 0.009)
+                termIssue("The payments need to add up to the invoice total.");
+            tooMuchPaid(terms.reduce((s, t) => s + t.paid, 0));
+        }
     }
     if (check === "partial") {
+        // validateDueDatesOfPartial (every installment needs a due date)
         const now = isoDate(today());
-        terms.forEach((t) => {
+        d.customTerms.forEach((t) => {
             if (!t.dueDate) termIssue("Every payment needs a due date.");
             else if (t.amount !== t.paid && t.amount > 0 && (isBefore(t.dueDate, now) || isBefore(t.dueDate, d.invoiceDate)))
                 termIssue("Payments not made yet can't be due before today or the invoice date.");
         });
     }
-    if (check !== "paid" && paidTotal > total + 0.009)
-        termIssue("The invoice total can't be less than what's already been paid.");
-    if (check === "paid" && Math.abs(paidTotal - total) > 0.009)
-        termIssue("A paid invoice's total has to equal what's been paid.");
+    // validatePaymentTotal
+    if (check === "partial" || check === "overdue") tooMuchPaid(paidTotal);
+    // validatePaidInvoiceAmount
+    if (check === "paid" && Math.abs(paidTotal - total) > 0.009) termIssue("A paid invoice's total has to equal what's been paid.");
     return out;
+};
+
+/** The status each save gives the invoice, worked out as the real buttons
+    do (InvoiceCTAs). "Overdue" there means the payment due date has passed;
+    an invoice in installments loads with today as that date. */
+export const savedStatus = (action: "draft" | "send" | "save", status: InvoiceStatus, d: Draft, paidTotal: number): InvoiceStatus => {
+    if (action === "draft") return 0;
+    const balance = invoiceTotal(d) - paidTotal;
+    const overdue = isBefore(d.dueDate, isoDate(today()));
+    // Save & Send: a pending invoice that's been paid in part or in full
+    // goes to partial or paid; otherwise unpaid
+    if (action === "send") return status === 1 ? (balance > 0 ? (paidTotal > 0 ? 3 : 2) : 5) : 2;
+    // Save Changes
+    if (status === 3) return balance > 0 ? (overdue ? 4 : 3) : 5;
+    if (status === 4) return balance > 0 ? (overdue ? 4 : paidTotal > 0 ? 3 : 2) : 5;
+    return status;
 };
 
 export const problemCount = (p: Problems) =>
@@ -325,7 +436,6 @@ export const emptyDraft = (): Draft => ({
     saleType: 0,
     items: [newItem()],
     fee: 0,
-    feeNote: "",
     terms: "upon_receipt",
     dueDate: simpleDueDate("upon_receipt", DEMO_TODAY),
     customTerms: [],
@@ -351,18 +461,17 @@ export const clientBilling = (providerId: number | null, invoices: Invoice[]) =>
     };
 };
 
-/** Billing and contact from the newly chosen client. A Billed to name or
-    address typed in by hand (different from the old client's) is kept, so
-    an invoice billed to someone else doesn't lose it. */
+/** Billing and contact from the newly chosen client. As in the real
+    editor, picking a client always fills the Billed to name and address
+    with that client's billing details (they can be typed over after). */
 export const withClient = (d: Draft, providerId: number | null, invoices: Invoice[]): Draft => {
     const latest = providerId ? latestInvoiceOf(invoices, providerId) : undefined;
-    const before = clientBilling(d.providerId, invoices);
     const next = clientBilling(providerId, invoices);
     return {
         ...d,
         providerId,
-        billingName: d.billingName === before.billingName ? next.billingName : d.billingName,
-        billingAddress: d.billingAddress === before.billingAddress ? next.billingAddress : d.billingAddress,
+        billingName: next.billingName,
+        billingAddress: next.billingAddress,
         contactName: latest ? `${latest.contact.firstname} ${latest.contact.lastname}` : "",
         contactEmail: latest?.email ?? "",
     };
@@ -385,7 +494,6 @@ export const fromInvoice = (inv: Invoice): Draft => {
         renewalDate: inv.renewal_date,
         saleType: inv.sale_type,
         fee: inv.upcharge,
-        feeNote: inv.upcharge_description,
         message: inv.message ?? "",
         sendEmail: false,
         terms: inv.term === 1 ? "30_days" : inv.term === 4 ? "upon_receipt" : "custom",
@@ -411,13 +519,14 @@ export const fromInvoice = (inv: Invoice): Draft => {
                       location: pl.location ?? "",
                       type: pl.type ?? pl.directory ?? "",
                       timing: pl.timing ?? "",
+                      online: !!pl.online,
                       discount: i.placements[k]?.discount ?? 0,
                   })),
         })),
     };
     const placementDiscounts = discountTotal(draft);
     if (inv.discount > placementDiscounts && total > 0)
-        draft = { ...draft, items: spreadDiscount(draft, inv.discount) };
+        draft = { ...draft, items: spreadStoredDiscount(draft, inv.discount) };
     return draft;
 };
 
@@ -437,7 +546,8 @@ export const toInvoice = (d: Draft, status: InvoiceStatus, base?: Invoice): Omit
         discount: discountTotal(d),
         discount_description: base?.discount_description ?? "",
         upcharge: Number(d.fee) || 0,
-        upcharge_description: d.feeNote,
+        // The real editor doesn't send one; a stored one is kept
+        upcharge_description: base?.upcharge_description ?? "",
         message: d.message || null,
         billing_name: d.billingName,
         billing_address: d.billingAddress,
@@ -471,6 +581,7 @@ export const toInvoice = (d: Draft, status: InvoiceStatus, base?: Invoice): Omit
                           location: p.location || undefined,
                           type: p.type || undefined,
                           timing: p.timing || undefined,
+                          ...(p.online && { online: "Online" }),
                       })),
             })),
         payment_terms: terms.map((t, k) => ({

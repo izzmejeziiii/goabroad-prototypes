@@ -5,7 +5,7 @@ import { Ban, Copy, Percent, Plus, Receipt, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDraft } from "./DraftContext";
 import { itemGross } from "./draft";
-import { AdjustPopover } from "./sections";
+import { DiscountPopover, UpchargePopover } from "./sections";
 import { useCompact } from "./density";
 import Dialog from "./Dialog";
 import { buttonPrimary, buttonSecondary, label, textLink } from "./ui";
@@ -46,26 +46,24 @@ const useStuck = () => {
 
 const ItemsToolbar = ({
     count,
-    selected,
-    clearSelection,
     onAdd,
     allExpanded,
     onExpandAll,
 }: {
     /** Items on the invoice (with a product). */
     count: number;
-    selected: string[];
-    clearSelection: () => void;
     onAdd: () => void;
     allExpanded: boolean;
     /** Expand / collapse every item's placements (none when no items). */
     onExpandAll?: (expand: boolean) => void;
 }) => {
-    const { draft, applyDiscount, duplicateItems, voidItems, removeItems, set, can } = useDraft();
+    const { draft, selected: allSelected, setSelected, applyDiscount, duplicateItems, voidItems, removeItems, set, can } = useDraft();
+    // Selections of items that were removed don't count
+    const selected = allSelected.filter((id) => draft.items.some((i) => i.id === id));
+    const clearSelection = () => setSelected([]);
     const [open, setOpen] = useState<"discount" | "upcharge" | null>(null);
     const [confirm, setConfirm] = useState<"void" | "delete" | null>(null);
     const none = selected.length === 0;
-    const selectedGross = draft.items.filter((i) => selected.includes(i.id)).reduce((s, i) => s + itemGross(i), 0);
     const subtotal = draft.items.reduce((s, i) => s + itemGross(i), 0);
     const { marker, bar, stuck } = useStuck();
     // Beside the preview: the heading on one row, every button on the next
@@ -109,34 +107,31 @@ const ItemsToolbar = ({
                         <button
                             type="button"
                             className={clsx(small, compact && tight)}
-                            disabled={none || !can.items || selectedGross <= 0}
+                            disabled={none || !can.items}
                             title={none ? "Select items first" : undefined}
                             onClick={() => setOpen(open === "discount" ? null : "discount")}
                         >
                             <Percent className="size-4" /> Add discount
                         </button>
                         {open === "discount" && (
-                            <AdjustPopover
+                            <DiscountPopover
+                                align="left"
                                 title={`Discount ${selected.length} item${selected.length === 1 ? "" : "s"}`}
-                                hint="Spread over their placements by price"
-                                base={selectedGross}
                                 onClose={() => setOpen(null)}
-                                onApply={(amount) => {
-                                    applyDiscount(amount, selected);
+                                onApply={(disc) => {
+                                    applyDiscount(disc, selected);
                                     setOpen(null);
                                 }}
                             />
                         )}
                     </div>
+                    {/* Duplicate and Void keep the selection, as the real bar does */}
                     <button
                         type="button"
                         className={clsx(small, compact && tight)}
                         disabled={none || !can.items}
                         title={none ? "Select items first" : undefined}
-                        onClick={() => {
-                            duplicateItems(selected);
-                            clearSelection();
-                        }}
+                        onClick={() => duplicateItems(selected)}
                     >
                         <Copy className="size-4" /> Duplicate
                     </button>
@@ -172,18 +167,11 @@ const ItemsToolbar = ({
                             <Receipt className="size-4" /> Apply upcharge
                         </button>
                         {open === "upcharge" && (
-                            <AdjustPopover
-                                title="Apply upcharge"
-                                hint="Added once to the invoice"
-                                base={subtotal}
-                                max={subtotal}
-                                initial={draft.fee}
-                                initialNote={draft.feeNote}
-                                withNote
+                            <UpchargePopover
+                                subtotal={subtotal}
                                 onClose={() => setOpen(null)}
-                                onApply={(amount, note) => {
+                                onApply={(amount) => {
                                     set("fee", amount);
-                                    set("feeNote", note);
                                     setOpen(null);
                                 }}
                             />
@@ -202,12 +190,11 @@ const ItemsToolbar = ({
                 {confirm === "void" && (
                     <Dialog
                         title="Void Item"
-                        body="Are you sure you want to void the selected item(s)? They stay on the invoice at $0."
+                        body="Are you sure you want to void the selected item(s)?"
                         primary={{
                             label: "Void",
                             onClick: () => {
                                 voidItems(selected);
-                                clearSelection();
                                 setConfirm(null);
                             },
                         }}
@@ -221,8 +208,8 @@ const ItemsToolbar = ({
                         primary={{
                             label: "Delete",
                             onClick: () => {
+                                // Clears the selection too
                                 removeItems(selected);
-                                clearSelection();
                                 setConfirm(null);
                             },
                         }}

@@ -7,6 +7,7 @@ import { CompactContext } from "./density";
 import DownloadPdfButton from "./DownloadPdfButton";
 import { useDraft } from "./DraftContext";
 import { invoiceTotal } from "./draft";
+import { ActivityLogButton, Comments, PaymentHistory } from "./History";
 import InvoicePreview from "./InvoicePreview";
 import { BillTo, Details, ItemsEditor, MessageBox, Section } from "./InvoiceEditor";
 import { SECTION_IDS, SaveControls, useDueLine } from "./Rail";
@@ -26,7 +27,10 @@ const PreviewLayout = () => {
     const due = useDueLine();
 
     return (
-        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_28rem] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+        // The same 24px gap above and below: the shell leaves 24px under the
+        // app bar but 60px at the bottom, so -mb-9 takes 36px off the bottom,
+        // and the sticky preview column keeps 24px at both ends
+        <div className="-mb-9 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_28rem] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
             {/* Editor, in its narrow (compact) arrangement */}
             <CompactContext.Provider value={true}>
                 <div className="flex min-w-0 flex-col gap-4">
@@ -35,6 +39,10 @@ const PreviewLayout = () => {
                         <header className="flex items-center gap-3 px-8 pb-6 pt-7">
                             <h1 className="text-2xl font-bold tracking-tight text-slate-900">{isNew ? "New invoice" : `Invoice #${draft.id}`}</h1>
                             <StatusPill />
+                            {/* Saved invoices only, as in the real editor */}
+                            <span className="ml-auto">
+                                <ActivityLogButton />
+                            </span>
                         </header>
 
                         <div id={SECTION_IDS.client} className="grid scroll-mt-28 gap-8 border-t border-slate-200 px-8 py-7 md:grid-cols-2">
@@ -52,17 +60,24 @@ const PreviewLayout = () => {
 
                         <Section id={SECTION_IDS.terms} title="Payment terms">
                             <Terms />
+                            <PaymentHistory />
                         </Section>
 
                         <Section id={SECTION_IDS.message} title="Message to the client">
                             <MessageBox />
                         </Section>
+
+                        {!isNew && (
+                            <Section title="Comments">
+                                <Comments />
+                            </Section>
+                        )}
                     </div>
                 </div>
             </CompactContext.Provider>
 
             {/* Preview, with the total and save buttons under it */}
-            <aside className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-12 xl:h-[calc(100vh-8.5rem)]">
+            <aside className="flex min-w-0 flex-col gap-3 xl:sticky xl:top-16 xl:h-[calc(100vh-8rem)]">
                 <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                         <h2 className={clsx(label, "flex items-center gap-2")}>
@@ -72,7 +87,11 @@ const PreviewLayout = () => {
                     </div>
                     <DownloadPdfButton draft={draft} isNew={isNew} paidTotal={paidTotal} className={clsx(buttonSecondary, "!px-3 !py-1.5")} />
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-100 p-6">
+                {/* Room for the scrollbar is always kept (on both sides, so the
+                    paper stays centred). Otherwise the paper, scaled to the
+                    width, can flicker: a scrollbar narrows it, the shorter
+                    paper fits, the scrollbar goes, the wider paper overflows */}
+                <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-100 p-6 [scrollbar-gutter:stable_both-edges]">
                     <InvoicePreview />
                 </div>
                 {/* Total with its due line under it; the buttons beside it,

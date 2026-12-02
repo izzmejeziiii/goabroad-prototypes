@@ -6,8 +6,19 @@ import { useState } from "react";
 import { providers, productItems } from "../data";
 import { money } from "../format";
 import { useDraft } from "./DraftContext";
-import { discountTotal, invoiceTotal, parseAdjust, problemCount, subtotal, type DraftItem, type DraftPlacement } from "./draft";
-import { MoneyInput, Pill, Select, buttonPrimary, iconButton, inputClass, textLink } from "./ui";
+import {
+    discountTotal,
+    invoiceTotal,
+    parseDiscount,
+    parseUpcharge,
+    problemCount,
+    subtotal,
+    type DiscountValue,
+    type DraftItem,
+    type DraftPlacement,
+} from "./draft";
+import SearchSelect from "./SearchSelect";
+import { MoneyInput, Pill, buttonPrimary, iconButton, inputClass, textLink } from "./ui";
 
 /* Small pieces the redesigned editor shares: the client and product
    pickers, the money fields, the totals block with its discount / fee
@@ -17,51 +28,48 @@ const MINUS = "−";
 
 /* ── Client & billing ─────────────────────────────────────────────────── */
 
+/** ClientDropdown: every client by name, A to Z, searchable; once one is
+    picked it can be changed but not emptied. */
+const CLIENT_OPTIONS = [...providers].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.id, label: p.name }));
+
 export const ClientSelect = ({ className }: { className?: string }) => {
     const { draft, setClient, problems, showErrors, can } = useDraft();
     return (
-        <Select
+        <SearchSelect
             id="client"
             className={className}
-            value={draft.providerId ?? ""}
+            value={draft.providerId}
+            options={CLIENT_OPTIONS}
+            placeholder="Type here to choose a client"
+            searchLabel="Search clients"
             disabled={!can.client}
-            aria-invalid={(showErrors && !!problems.client) || undefined}
-            onChange={(e) => setClient(e.target.value ? Number(e.target.value) : null)}
-        >
-            <option value="">Choose a client…</option>
-            {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                    {p.name}
-                </option>
-            ))}
-        </Select>
+            invalid={showErrors && !!problems.client}
+            onChange={(v) => v !== null && setClient(v)}
+        />
     );
 };
-
 
 /* ── Items ────────────────────────────────────────────────────────────── */
 
+const PRODUCT_OPTIONS = productItems.map((p) => ({ value: p.value, label: p.label }));
+
+/** The product picker: searchable, and a picked product can be swapped but
+    not cleared (as the real one). */
 export const ProductSelect = ({ item, dense }: { item: DraftItem; dense?: boolean }) => {
-    const { setProduct, problems, showErrors, can } = useDraft();
+    const { setProduct, can } = useDraft();
     return (
-        <Select
+        <SearchSelect
             dense={dense}
             aria-label="Product"
-            value={item.productId ?? ""}
+            value={item.productId}
+            options={PRODUCT_OPTIONS}
+            placeholder="Choose a product…"
+            searchLabel="Search products"
             disabled={!can.items}
-            aria-invalid={(showErrors && problems.itemsById[item.id] === "Choose a product.") || undefined}
-            onChange={(e) => setProduct(item.id, e.target.value ? Number(e.target.value) : null)}
-        >
-            <option value="">Choose a product…</option>
-            {productItems.map((p) => (
-                <option key={p.value} value={p.value}>
-                    {p.label}
-                </option>
-            ))}
-        </Select>
+            onChange={(v) => v !== null && setProduct(item.id, v)}
+        />
     );
 };
-
 
 export const DiscountInput = ({
     item,
@@ -72,14 +80,14 @@ export const DiscountInput = ({
     placement: DraftPlacement;
     dense?: boolean;
 }) => {
-    const { updatePlacement, can } = useDraft();
+    const { setPlacementDiscount, can } = useDraft();
     return (
         <MoneyInput
             dense={dense}
             aria-label="Discount"
             disabled={!can.items}
             value={placement.discount}
-            onChange={(n) => updatePlacement(item.id, placement.id, { discount: n })}
+            onChange={(n) => setPlacementDiscount(item.id, placement.id, n)}
         />
     );
 };
@@ -97,47 +105,92 @@ export const UnitPriceInput = ({ item, dense }: { item: DraftItem; dense?: boole
     );
 };
 
+/* ── Discount and upcharge popovers ───────────────────────────────────── */
 
-/* ── Totals, with the discount and fee tools ──────────────────────────── */
-
-export const AdjustPopover = ({
+const Popover = ({
     title,
-    hint,
-    base,
-    onApply,
     onClose,
-    withNote,
-    initial,
-    initialNote,
-    max,
+    align = "right",
+    children,
 }: {
     title: string;
-    hint: string;
-    base: number;
-    onApply: (amount: number, note: string) => void;
     onClose: () => void;
-    /** Show the "what it's for" field (fees / upcharges). */
-    withNote?: boolean;
-    /** The current value, shown in the field (the real upcharge does). */
-    initial?: number;
-    initialNote?: string;
-    /** The most it can be (the upcharge can't be more than the subtotal). */
-    max?: number;
+    /** Which edge of the button it lines up with. */
+    align?: "left" | "right";
+    children: React.ReactNode;
+}) => (
+    <div
+        className={clsx(
+            "absolute top-full z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 shadow-lg",
+            align === "left" ? "left-0" : "right-0",
+        )}
+    >
+        <div className="mb-3 flex items-center justify-between">
+            <p className="text-sm font-semibold text-slate-900">{title}</p>
+            <button type="button" aria-label="Close" className={iconButton} onClick={onClose}>
+                <X className="size-4" />
+            </button>
+        </div>
+        {children}
+    </div>
+);
+
+/** ManageDiscount's field: "$" and an amount, or a percent. */
+export const DiscountPopover = ({
+    title,
+    onApply,
+    onClose,
+    align,
+}: {
+    title: string;
+    onApply: (disc: DiscountValue) => void;
+    onClose: () => void;
+    align?: "left" | "right";
 }) => {
-    const [raw, setRaw] = useState(initial ? "$" + initial : "");
-    const [note, setNote] = useState(initialNote ?? "");
-    const parsed = parseAdjust(raw, base);
-    const tooMuch = parsed !== null && max !== undefined && parsed > max;
-    const amount = tooMuch ? null : parsed;
-    const invalid = raw.trim() !== "" && amount === null;
+    const [raw, setRaw] = useState("");
+    const disc = parseDiscount(raw);
+    const invalid = raw !== "" && !disc;
     return (
-        <div className="absolute right-0 top-full z-20 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
-            <div className="mb-3 flex items-center justify-between">
-                <p className="text-sm font-semibold text-slate-900">{title}</p>
-                <button type="button" aria-label="Close" className={iconButton} onClick={onClose}>
-                    <X className="size-4" />
-                </button>
-            </div>
+        <Popover title={title} onClose={onClose} align={align}>
+            <input
+                autoFocus
+                className={inputClass}
+                placeholder="$100 or 10%"
+                value={raw}
+                aria-invalid={invalid || undefined}
+                onChange={(e) => setRaw(e.target.value)}
+            />
+            <p className={clsx("mt-1.5 text-xs", invalid ? "text-red-600" : "text-slate-500")}>
+                {invalid
+                    ? "Start with $ for an amount (e.g. $100), or end with % (e.g. 10%)."
+                    : "A $ amount is shared across the items by price, then evenly over each item's placements. A % comes off every placement."}
+            </p>
+            <button type="button" disabled={!disc} className={clsx(buttonPrimary, "mt-3 w-full !py-2")} onClick={() => disc && onApply(disc)}>
+                Apply
+            </button>
+        </Popover>
+    );
+};
+
+/** ApplyUpCharge's field: "$" and an amount, or a percent of the subtotal;
+    no more than the subtotal. A saved invoice opens with its fee in it. */
+export const UpchargePopover = ({
+    subtotal: sub,
+    onApply,
+    onClose,
+}: {
+    subtotal: number;
+    onApply: (amount: number) => void;
+    onClose: () => void;
+}) => {
+    const { draft, isNew } = useDraft();
+    const [raw, setRaw] = useState(isNew ? "" : `$${draft.fee}`);
+    const parsed = parseUpcharge(raw, sub);
+    const tooMuch = parsed !== null && parsed > sub;
+    const amount = tooMuch ? null : parsed;
+    const invalid = raw !== "" && amount === null;
+    return (
+        <Popover title="Apply upcharge" onClose={onClose}>
             <input
                 autoFocus
                 className={inputClass}
@@ -148,32 +201,26 @@ export const AdjustPopover = ({
             />
             <p className={clsx("mt-1.5 text-xs", invalid ? "text-red-600" : "text-slate-500")}>
                 {tooMuch
-                    ? "Can't be more than the subtotal (" + money(max ?? 0) + ")."
+                    ? `Can't be more than the subtotal (${money(sub)}).`
                     : invalid
-                      ? "Use a dollar amount or a percent."
+                      ? "Start with $ for an amount (e.g. $100), or end with % (e.g. 10%)."
                       : amount !== null
-                        ? `${money(amount)} · ${hint}`
-                        : hint}
+                        ? `${money(amount)} · added once to the invoice`
+                        : "Added once to the invoice"}
             </p>
-            {(withNote ?? title === "Add a fee") && (
-                <input
-                    className={clsx(inputClass, "mt-2")}
-                    placeholder="What it's for (optional)"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                />
-            )}
             <button
                 type="button"
                 disabled={amount === null}
                 className={clsx(buttonPrimary, "mt-3 w-full !py-2")}
-                onClick={() => amount !== null && onApply(amount, note)}
+                onClick={() => amount !== null && onApply(amount)}
             >
                 Apply
             </button>
-        </div>
+        </Popover>
     );
 };
+
+/* ── Totals, with the discount and fee tools ──────────────────────────── */
 
 export const Totals = ({
     className,
@@ -203,7 +250,7 @@ export const Totals = ({
                 <dt className="flex items-center gap-2 text-slate-600">
                     Discounts
                     {canDiscount &&
-                        (disc > 0 ? (
+                        (disc !== 0 ? (
                             <button type="button" className={clsx(textLink, "text-xs")} onClick={clearDiscounts}>
                                 Clear
                             </button>
@@ -213,17 +260,20 @@ export const Totals = ({
                             </button>
                         ))}
                 </dt>
-                <dd className={disc > 0 ? "text-fern-700" : "text-slate-400"}>
-                    {disc > 0 ? `${MINUS} ${money(disc)}` : money(0)}
+                <dd className={disc !== 0 ? "text-fern-700" : "text-slate-400"}>
+                    {/* A negative discount (allowed, as in the original) adds */}
+                    {disc > 0 ? `${MINUS} ${money(disc)}` : disc < 0 ? `+ ${money(-disc)}` : money(0)}
                 </dd>
                 {open === "discount" && (
-                    <AdjustPopover
-                        title="Discount the whole invoice"
-                        hint="Spread over every placement by price"
-                        base={sub}
+                    // Every item, as if all were ticked and Add discount used
+                    <DiscountPopover
+                        title="Discount every item"
                         onClose={() => setOpen(null)}
-                        onApply={(amount) => {
-                            applyDiscount(amount);
+                        onApply={(d) => {
+                            applyDiscount(
+                                d,
+                                draft.items.map((i) => i.id),
+                            );
                             setOpen(null);
                         }}
                     />
@@ -231,18 +281,11 @@ export const Totals = ({
             </div>
             <div className={clsx(row, "relative")}>
                 <dt className="flex items-center gap-2 text-slate-600">
-                    {draft.fee > 0 && draft.feeNote ? `Fee · ${draft.feeNote}` : "Fees"}
+                    Fees
                     {canFee &&
                         sub > 0 &&
                         (draft.fee > 0 ? (
-                            <button
-                                type="button"
-                                className={clsx(textLink, "text-xs")}
-                                onClick={() => {
-                                    set("fee", 0);
-                                    set("feeNote", "");
-                                }}
-                            >
+                            <button type="button" className={clsx(textLink, "text-xs")} onClick={() => set("fee", 0)}>
                                 Remove
                             </button>
                         ) : (
@@ -255,32 +298,23 @@ export const Totals = ({
                     {draft.fee > 0 ? `+ ${money(draft.fee)}` : money(0)}
                 </dd>
                 {open === "fee" && (
-                    <AdjustPopover
-                        title="Add a fee"
-                        hint="Added once to the invoice"
-                        base={sub}
-                        max={sub}
+                    <UpchargePopover
+                        subtotal={sub}
                         onClose={() => setOpen(null)}
-                        onApply={(amount, note) => {
+                        onApply={(amount) => {
                             set("fee", amount);
-                            set("feeNote", note);
                             setOpen(null);
                         }}
                     />
                 )}
             </div>
             <div className={clsx(row, "mt-1 border-t border-slate-200 pt-3")}>
-                <dt className={clsx("font-semibold text-slate-900", size === "lg" ? "text-base" : "text-sm")}>
-                    Invoice total
-                </dt>
-                <dd className={clsx("font-bold text-slate-900", size === "lg" ? "text-2xl" : "text-lg")}>
-                    {money(invoiceTotal(draft))}
-                </dd>
+                <dt className={clsx("font-semibold text-slate-900", size === "lg" ? "text-base" : "text-sm")}>Invoice total</dt>
+                <dd className={clsx("font-bold text-slate-900", size === "lg" ? "text-2xl" : "text-lg")}>{money(invoiceTotal(draft))}</dd>
             </div>
         </dl>
     );
 };
-
 
 /* ── Save ─────────────────────────────────────────────────────────────── */
 
@@ -296,16 +330,22 @@ export const ProblemSummary = () => {
     );
 };
 
-
 /* ── Misc ─────────────────────────────────────────────────────────────── */
 
 export const StatusPill = () => {
-    const { draft, isNew } = useDraft();
+    const { isNew, status } = useDraft();
     if (isNew) return <Pill tone="draft">New · not saved</Pill>;
-    if (draft.status === 0) return <Pill tone="draft">Draft</Pill>;
-    if (draft.status === 5) return <Pill tone="fern">Paid</Pill>;
-    if (draft.status === 4) return <Pill tone="roman">Overdue</Pill>;
-    return <Pill tone="neutral">Sent</Pill>;
+    const pills: Record<number, [string, "draft" | "neutral" | "fern" | "roman"]> = {
+        0: ["Draft", "draft"],
+        1: ["Pending", "neutral"],
+        2: ["Unpaid", "neutral"],
+        3: ["Partially paid", "neutral"],
+        4: ["Overdue", "roman"],
+        5: ["Paid", "fern"],
+        6: ["Void", "draft"],
+    };
+    const [text, tone] = pills[status] ?? pills[2];
+    return <Pill tone={tone}>{text}</Pill>;
 };
 
 /** What this invoice's status locks, in the real editor's rules. */
@@ -313,13 +353,12 @@ export const LockedNotice = () => {
     const { status } = useDraft();
     const text =
         status === 6
-            ? "This invoice is void, so nothing on it can be changed or saved."
+            ? "This invoice is void, so its items and bulk actions are disabled. Duplicate the invoice from the invoices list to bill these items again."
             : status === 5
-              ? "This invoice is paid. Items can still be corrected, but the client, invoice date, fee and payment terms are locked."
+              ? "This invoice is paid. Items can still be corrected; the client, invoice date, fee, payment option and installments are locked."
               : status === 3 || status === 4
                 ? "Payments are due on this invoice, so the client and invoice date are locked and the terms can only be installments. Unpaid installments can still be rescheduled."
                 : null;
     if (!text) return null;
     return <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">{text}</p>;
 };
-

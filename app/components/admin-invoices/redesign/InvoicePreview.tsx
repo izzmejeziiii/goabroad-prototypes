@@ -108,7 +108,7 @@ export const InvoiceDocument = ({
     const totals: { label: string; value: string; tone?: "add" | "deduct" }[] = [];
     if (disc > 0 || fee > 0) totals.push({ label: "Subtotal", value: money(subtotal(draft)) });
     if (disc > 0) totals.push({ label: "Discounts", value: `${MINUS} ${money(disc)}`, tone: "deduct" });
-    if (fee > 0) totals.push({ label: draft.feeNote || "Fee", value: `+ ${money(fee)}`, tone: "add" });
+    if (fee > 0) totals.push({ label: "Fees", value: `+ ${money(fee)}`, tone: "add" });
     totals.push({ label: "Total", value: money(total) });
     if (paidTotal > 0) totals.push({ label: "Paid", value: `${MINUS} ${money(paidTotal)}`, tone: "deduct" });
 

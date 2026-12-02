@@ -628,6 +628,9 @@ export const productItems = [
     { value: 44, label: "Top Picks", cost: 400 },
     { value: 53, label: "Study Abroad Directory Video Ad", cost: 450 },
     { value: 61, label: "Study Abroad Article Directory Feature", cost: 725 },
+    // Ad Placement "Online" (search_criteria_value 32768): its placements
+    // are online, with no location (ONLINE_PRODUCTS in staff/editor/catalog.ts)
+    { value: 72, label: "Online Programs Feature", cost: 350 },
 ];
 
 export const accountManagers = [
