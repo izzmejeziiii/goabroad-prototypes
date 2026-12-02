@@ -105,7 +105,9 @@ const adminStaff: InnerPage[] = [
     ["MyGoAbroad", "/admin/staff/mygoabroad"],
 ].map(([label, href]) => ({ label, href }));
 
-export const prototypes: Prototype[] = [
+/* Listed in the order they were numbered; `prototypes` (below `history`)
+   is this list sorted newest first. */
+const unsorted: Prototype[] = [
     {
         number: "01",
         id: "admin",
@@ -393,7 +395,8 @@ export function search(query: string, area: AreaId | "all"): SearchHit[] {
 
 /* ------------------------------------------------------------------ */
 /* History — first and latest commit touching each prototype's route    */
-/* and components (git log, 2026-11-11). Update when a prototype ships. */
+/* and components (git log, 2026-12-02). Add an entry when a prototype  */
+/* ships: `added` decides where its card sits on the landing page.      */
 /* ------------------------------------------------------------------ */
 
 export const history: Record<string, { added: string; updated: string }> = {
@@ -406,13 +409,24 @@ export const history: Record<string, { added: string; updated: string }> = {
     "ayu-giving": { added: "2026-08-07", updated: "2026-08-07" },
     "editorial-guidelines": { added: "2026-08-27", updated: "2026-08-27" },
     "top-rated": { added: "2026-09-11", updated: "2026-09-24" },
-    "invoice-tool": { added: "2026-11-11", updated: "2026-11-11" },
-    "admin-invoices": { added: "2026-11-26", updated: "2026-11-26" },
+    "invoice-tool": { added: "2026-11-11", updated: "2026-11-26" },
+    "lead-threshold": { added: "2026-11-13", updated: "2026-11-19" },
+    "admin-invoices": { added: "2026-11-26", updated: "2026-12-02" },
 };
+
+/** Newest first, by the day each prototype was made. A prototype with no
+    `history` entry yet goes to the top. Same-day ties keep list order
+    (Admin Dashboard was committed a few minutes after AYU Giving). */
+export const prototypes: Prototype[] = [...unsorted].sort((a, b) =>
+    (history[b.id]?.added ?? "9999").localeCompare(history[a.id]?.added ?? "9999"),
+);
 
 const fullFmt = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export const formatDate = (iso: string) => fullFmt.format(new Date(iso));
+
+/** "Mar 12, 2026" — the day the prototype was made, or null with no `history` entry yet. */
+export const madeOn = (p: Prototype) => (history[p.id] ? formatDate(history[p.id].added) : null);
 
 /** "Sep 24, 2026", or null for a prototype with no entry in `history` yet. */
 export const lastUpdated = (p: Prototype) => (history[p.id] ? formatDate(history[p.id].updated) : null);

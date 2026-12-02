@@ -8,7 +8,7 @@ import { cn } from "@/app/lib/utils";
 import {
     areaById,
     areas,
-    lastUpdated,
+    madeOn,
     pageCount,
     previewSrc,
     prototypes,
@@ -30,10 +30,10 @@ function PeekCard({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
                     <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: areaById[p.area].color }} />
                     {areaById[p.area].label}
-                    {lastUpdated(p) && (
+                    {madeOn(p) && (
                         <>
                             <span aria-hidden>·</span>
-                            {lastUpdated(p)}
+                            {madeOn(p)}
                         </>
                     )}
                 </p>

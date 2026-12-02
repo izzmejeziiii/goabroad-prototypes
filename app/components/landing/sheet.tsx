@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, X } from "lucide-react";
-import { areaById, lastUpdated, pageCount, previewSrc, type Prototype } from "./data";
+import { areaById, lastUpdated, madeOn, pageCount, previewSrc, type Prototype } from "./data";
 import { LivePreview } from "./live-preview";
 import { PageLinks } from "./shared";
 
@@ -46,7 +46,8 @@ export function Sheet({ p, onClose }: { p: Prototype | null; onClose: () => void
                             <h2 className="text-xl font-semibold text-slate-900">{p.title}</h2>
                             <p className="mt-0.5 text-sm text-slate-500">
                                 {areaById[p.area].label} · {p.badge}
-                                {lastUpdated(p) && <> · Updated {lastUpdated(p)}</>}
+                                {madeOn(p) && <> · Made {madeOn(p)}</>}
+                                {lastUpdated(p) && lastUpdated(p) !== madeOn(p) && <> · Updated {lastUpdated(p)}</>}
                             </p>
                         </div>
                         <Link
