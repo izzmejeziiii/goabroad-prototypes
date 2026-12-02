@@ -4,10 +4,12 @@ import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/re
 import { MdCheckCircle, MdClose } from "react-icons/md";
 import { FOCUS_RING, SECONDARY_BUTTON } from "./ui";
 
-/* The "Request sent" confirmation V2 and V3 share. Each closes its own plan
-   picker (V2's modal, V3's side panel) as it opens this small one, so the
-   confirmation is the same size and shape whichever way the client came.
-   The plan name is the caller's to keep until the modal has faded out. */
+/* The "Request sent" confirmation V2 and V3 share, now only for Enterprise
+   (no price, so no invoice; paid plans go to the invoice tool instead).
+   Each closes its own plan picker (V2's modal, V3's side panel) as it opens
+   this small one, so the confirmation is the same size and shape whichever
+   way the client came. The plan name is the caller's to keep until the
+   modal has faded out. */
 
 const RequestSentModal = ({
     open,

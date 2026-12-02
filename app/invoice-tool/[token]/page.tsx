@@ -1,11 +1,11 @@
 import { notFound } from "next/navigation";
 import PayView from "../../components/invoice-tool/PayView";
-import { findByToken, invoices } from "../../components/invoice-tool/data";
+import { allInvoices, findByToken } from "../../components/invoice-tool/data";
 
 /* The URL carries an opaque token, not the invoice number, so the link in the
    invoice email can open this step directly without the lookup. */
 export function generateStaticParams() {
-    return invoices.map((inv) => ({ token: inv.token }));
+    return allInvoices.map((inv) => ({ token: inv.token }));
 }
 
 export default async function PayInvoicePage({

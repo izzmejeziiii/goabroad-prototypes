@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import BackLink from "../components/invoice-tool/BackLink";
 import { business } from "../components/invoice-tool/data";
 
 export const metadata: Metadata = {
@@ -19,12 +21,20 @@ export default function InvoiceToolLayout({
         <div className="min-h-screen w-full bg-slate-100 px-4 py-6 selection:bg-sun-200 selection:text-cobalt-700 sm:px-6 sm:py-10 max-lg:has-[[data-paybar]]:pb-44 print:bg-white print:p-0">
             <div className="mx-auto max-w-5xl">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-600 print:hidden">
-                    <Link
-                        href="/"
-                        className="font-semibold text-cobalt-500 hover:text-cobalt-700"
+                    {/* Suspense: BackLink reads ?from=, and these pages are
+                        built ahead of time */}
+                    <Suspense
+                        fallback={
+                            <Link
+                                href="/"
+                                className="font-semibold text-cobalt-500 hover:text-cobalt-700"
+                            >
+                                ‹ All prototypes
+                            </Link>
+                        }
                     >
-                        ‹ All prototypes
-                    </Link>
+                        <BackLink />
+                    </Suspense>
                     <span>Prototype · demo invoices, no real payments</span>
                 </div>
                 <div className="rounded-2xl bg-white shadow-sm ring-1 ring-slate-200 print:shadow-none print:ring-0">

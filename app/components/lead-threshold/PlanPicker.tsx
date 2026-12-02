@@ -10,7 +10,7 @@ import {
     Radio,
     RadioGroup,
 } from "@headlessui/react";
-import { FiArrowRight } from "react-icons/fi";
+import { FiArrowRight, FiExternalLink } from "react-icons/fi";
 import {
     MdCheck,
     MdClose,
@@ -26,13 +26,17 @@ import {
     viewableLeads,
     type Plan,
 } from "./data";
+import { planInvoiceHref } from "./planInvoices";
 import RequestSentModal from "./RequestSentModal";
 import { FOCUS_RING, SECONDARY_BUTTON } from "./ui";
 
-/* V2 of "Upgrade to unlock": a plan comparison before the request goes to
-   the account manager. Nothing is bought here; the client picks the plan
-   they're interested in and the request names it. Built on Headless UI's
-   Dialog and RadioGroup (gacom-admin has @headlessui/react too).
+/* V2 of "Upgrade to unlock": a plan comparison, then payment. Picking a paid
+   plan and "Upgrade to …" opens that plan's invoice in the invoice tool
+   (/invoice-tool) in a new tab, where they pay; the picker closes and the
+   gate says the invoice is open. Enterprise has no price, so
+   it stays a request to the account manager, confirmed in the shared
+   "Request sent" modal. Built on Headless UI's Dialog and RadioGroup
+   (gacom-admin has @headlessui/react too).
 
    The cards sell the one thing the client came for: each upgrade says how
    many of *their* waiting leads it unlocks (in GoAbroad orange). Above them
@@ -341,11 +345,14 @@ const PlanPicker = ({
     open,
     onClose,
     onSent,
+    onInvoiceOpened,
 }: {
     open: boolean;
     onClose: () => void;
-    /** Called with the plan's name once the request is sent. */
+    /** Called with the plan's name once a request (Enterprise) is sent. */
     onSent: (planName: string) => void;
+    /** Called once a paid plan's invoice has opened in a new tab. */
+    onInvoiceOpened: (planName: string, href: string) => void;
 }) => {
     const [selected, setSelected] = useState<string | null>(null);
     // The plan the request named, shown in the confirmation modal
@@ -354,6 +361,8 @@ const PlanPicker = ({
     const current = plans.find((plan) => plan.id === currentPlanId);
     const upgrades = plans.filter((plan) => plan.id !== currentPlanId);
     const selectedPlan = plans.find((plan) => plan.id === selected);
+    // Paid plans have an invoice to pay; Enterprise doesn't
+    const invoiceHref = selectedPlan ? planInvoiceHref(selectedPlan.id, "plans") : null;
 
     const close = () => {
         onClose();
@@ -361,9 +370,17 @@ const PlanPicker = ({
         setTimeout(() => setSelected(null), 200);
     };
 
-    // The picker closes as the confirmation (the same one V3 uses) opens
+    // A paid plan opens its invoice in a new tab and the picker closes.
+    // Enterprise is a request: the picker closes as the confirmation (the
+    // same one V3 uses) opens.
     const send = () => {
         if (!selectedPlan) return;
+        if (invoiceHref) {
+            window.open(invoiceHref, "_blank", "noopener,noreferrer");
+            onInvoiceOpened(selectedPlan.name, invoiceHref);
+            close();
+            return;
+        }
         setSentPlan(selectedPlan);
         onSent(selectedPlan.name);
         close();
@@ -411,10 +428,8 @@ const PlanPicker = ({
                                     </DialogTitle>
                                     <p className="text-sm leading-relaxed text-slate-600">
                                         Every plan below shows you every
-                                        lead, all year. Pick the one
-                                        you&apos;re interested in and your
-                                        account manager will help you
-                                        upgrade.
+                                        lead, all year. Pick one to see its
+                                        invoice and pay online.
                                     </p>
                                 </div>
 
@@ -442,8 +457,9 @@ const PlanPicker = ({
                                 the cards scroll through a strip below. */}
                             <div className="sticky -bottom-4 flex sm:-bottom-8 flex-col-reverse gap-3 rounded-b-2xl border-t border-slate-100 bg-white px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
                                 <p className="text-sm text-slate-500">
-                                    No payment now. Your account manager
-                                    follows up on your request.
+                                    {selectedPlan && !invoiceHref
+                                        ? "No payment now. Your account manager follows up with Enterprise pricing."
+                                        : "Your invoice opens in a new tab, where you can pay it online."}
                                 </p>
                                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
                                     <button
@@ -459,13 +475,28 @@ const PlanPicker = ({
                                         disabled={!selectedPlan}
                                         className={SEND_BUTTON}
                                     >
-                                        {selectedPlan
-                                            ? `Request ${selectedPlan.name}`
-                                            : "Choose a plan"}
-                                        <FiArrowRight
-                                            className="size-4"
-                                            aria-hidden="true"
-                                        />
+                                        {!selectedPlan
+                                            ? "Choose a plan"
+                                            : invoiceHref
+                                              ? `Upgrade to ${selectedPlan.name}`
+                                              : `Request ${selectedPlan.name}`}
+                                        {invoiceHref ? (
+                                            <>
+                                                <span className="sr-only">
+                                                    {" "}
+                                                    (opens in a new tab)
+                                                </span>
+                                                <FiExternalLink
+                                                    className="size-4"
+                                                    aria-hidden="true"
+                                                />
+                                            </>
+                                        ) : (
+                                            <FiArrowRight
+                                                className="size-4"
+                                                aria-hidden="true"
+                                            />
+                                        )}
                                     </button>
                                 </div>
                             </div>

@@ -1,3 +1,4 @@
+import { planInvoices } from "../lead-threshold/planInvoices";
 import type { DemoInvoice, TransferMethod } from "./types";
 
 /* ------------------------------------------------------------------ */
@@ -221,6 +222,11 @@ export const invoices: DemoInvoice[] = [
     },
 ];
 
+/** Every invoice the pay pages can open: the demo invoices above plus the
+ *  plan invoices the lead threshold upgrade flow sends clients to (kept out
+ *  of the demo list). */
+export const allInvoices: DemoInvoice[] = [...invoices, ...planInvoices];
+
 /* ------------------------------------------------------------------ */
 /* Transfer methods (card has its own flow)                            */
 /* ------------------------------------------------------------------ */
@@ -329,10 +335,10 @@ const digits = (s: string) => s.replace(/\D/g, "").replace(/^0+/, "");
 export function findInvoice(number: string, email: string) {
     const n = digits(number);
     const e = email.trim().toLowerCase();
-    return invoices.find((inv) => digits(inv.number) === n && inv.email === e);
+    return allInvoices.find((inv) => digits(inv.number) === n && inv.email === e);
 }
 
-export const findByToken = (token: string) => invoices.find((inv) => inv.token === token);
+export const findByToken = (token: string) => allInvoices.find((inv) => inv.token === token);
 
 export const getTransferMethod = (id: string) => transferMethods.find((m) => m.id === id);
 

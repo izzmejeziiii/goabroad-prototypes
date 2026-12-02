@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { FiArrowLeft } from "react-icons/fi";
-import { MdCheck, MdCheckCircle, MdRemove } from "react-icons/md";
+import { FiArrowLeft, FiExternalLink } from "react-icons/fi";
+import { MdCheck, MdCheckCircle, MdReceiptLong, MdRemove } from "react-icons/md";
 import {
     BASE_PATH,
     FREE_LEADS_PER_YEAR,
@@ -15,6 +15,7 @@ import {
     type ComparisonValue,
     type Plan,
 } from "./data";
+import { planInvoiceHref } from "./planInvoices";
 import { FOCUS_RING, TEXT_LINK } from "./ui";
 
 /* V4 of "Upgrade to unlock": the in-app Compare plans page, the upgrade
@@ -22,8 +23,10 @@ import { FOCUS_RING, TEXT_LINK } from "./ui";
    locked feature links to a plans page with every tier side by side,
    feature by feature, and a button per plan. Rows come from the 2026 tiers
    sheet (planComparison in data.ts); the client's own plan is the coral
-   column. As in V2 and V3, nothing is bought here: "Request" tells the
-   account manager which plan the client wants. */
+   column. As in V2 and V3, a paid plan's "Upgrade" opens that plan's
+   invoice in the invoice tool (/invoice-tool) in a new tab to pay, and a
+   notice here says it's open. Enterprise has no
+   price, so its "Request" tells the account manager instead. */
 
 const BACK_HREF = `${BASE_PATH}?upgrade=page`;
 
@@ -48,6 +51,36 @@ const Cell = ({ value, current }: { value: ComparisonValue; current: boolean }) 
     return <span>{value}</span>;
 };
 
+// Same look as the Request button, so the row reads as one set of choices
+const PLAN_BUTTON =
+    "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-semibold transition-colors";
+
+const UpgradeLink = ({
+    plan,
+    href,
+    onOpen,
+}: {
+    plan: Plan;
+    href: string;
+    onOpen: () => void;
+}) => (
+    <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onOpen}
+        className={clsx(
+            PLAN_BUTTON,
+            "border-cobalt-500 text-cobalt-500 no-underline hover:bg-cobalt-500 hover:text-white",
+            FOCUS_RING,
+        )}
+    >
+        Upgrade
+        <span className="sr-only"> to {plan.name} (opens in a new tab)</span>
+        <FiExternalLink className="size-3.5" aria-hidden="true" />
+    </a>
+);
+
 const RequestButton = ({
     plan,
     requested,
@@ -61,7 +94,7 @@ const RequestButton = ({
         type="button"
         onClick={onRequest}
         className={clsx(
-            "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-semibold transition-colors",
+            PLAN_BUTTON,
             requested
                 ? "border-fern-700 bg-fern-700 text-white"
                 : "border-cobalt-500 text-cobalt-500 hover:bg-cobalt-500 hover:text-white",
@@ -76,6 +109,8 @@ const RequestButton = ({
 
 const ComparePlans = () => {
     const [requested, setRequested] = useState<Plan | null>(null);
+    // The paid plan whose invoice opened in a new tab
+    const [opened, setOpened] = useState<{ plan: Plan; href: string } | null>(null);
 
     // Plan names and prices on one row, buttons on their own row so they
     // line up whatever the price text does. The buttons repeat at the foot.
@@ -140,6 +175,7 @@ const ComparePlans = () => {
             {plans.map((plan) => {
                 const current = plan.id === currentPlanId;
                 const Tag = position === "top" ? "th" : "td";
+                const invoiceHref = planInvoiceHref(plan.id, "page");
                 return (
                     <Tag
                         key={plan.id}
@@ -154,6 +190,12 @@ const ComparePlans = () => {
                             <span className="inline-flex w-full items-center justify-center rounded-lg border border-secondary-200 bg-white px-3 py-2 text-sm font-semibold text-secondary-700">
                                 Current plan
                             </span>
+                        ) : invoiceHref ? (
+                            <UpgradeLink
+                                plan={plan}
+                                href={invoiceHref}
+                                onOpen={() => setOpened({ plan, href: invoiceHref })}
+                            />
                         ) : (
                             <RequestButton
                                 plan={plan}
@@ -189,7 +231,34 @@ const ComparePlans = () => {
                 </p>
             </div>
 
-            <div aria-live="polite">
+            <div aria-live="polite" className="flex flex-col gap-3 empty:hidden">
+                {opened && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-highlight-200 bg-highlight-50 px-5 py-4">
+                        <p className="flex items-center gap-2 text-sm text-slate-700">
+                            <MdReceiptLong
+                                className="size-5 shrink-0 text-highlight-800"
+                                aria-hidden="true"
+                            />
+                            <span>
+                                <span className="font-semibold text-neutral-800">
+                                    Your invoice is open in a new tab.
+                                </span>{" "}
+                                Pay your {opened.plan.name} invoice there to
+                                unlock your {lockedLeadCount} leads.
+                            </span>
+                        </p>
+                        <a
+                            href={opened.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`${TEXT_LINK} inline-flex items-center gap-1.5`}
+                        >
+                            Open invoice again
+                            <span className="sr-only"> (opens in a new tab)</span>
+                            <FiExternalLink className="size-4" aria-hidden="true" />
+                        </a>
+                    </div>
+                )}
                 {requested && (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-fern-200 bg-[#f0f7f1] px-5 py-4">
                         <p className="flex items-center gap-2 text-sm text-slate-700">
@@ -284,8 +353,9 @@ const ComparePlans = () => {
             </div>
 
             <p className="text-sm text-slate-500">
-                No payment now. Requesting a plan lets your account manager
-                know; they&apos;ll follow up to help you upgrade.
+                Upgrading opens the plan&apos;s invoice in a new tab, where you
+                can pay it online. For Enterprise, your account manager follows
+                up with pricing.
             </p>
         </div>
     );

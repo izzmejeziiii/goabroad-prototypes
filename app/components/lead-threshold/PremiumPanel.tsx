@@ -10,7 +10,7 @@ import {
     Radio,
     RadioGroup,
 } from "@headlessui/react";
-import { FiArrowRight } from "react-icons/fi";
+import { FiArrowRight, FiExternalLink } from "react-icons/fi";
 import { MdCheck, MdClose } from "react-icons/md";
 import { PiCrownSimpleFill } from "react-icons/pi";
 import {
@@ -21,6 +21,7 @@ import {
     viewableLeads,
     type Plan,
 } from "./data";
+import { planInvoiceHref } from "./planInvoices";
 import RequestSentModal from "./RequestSentModal";
 import { FOCUS_RING } from "./ui";
 
@@ -29,9 +30,10 @@ import { FOCUS_RING } from "./ui";
    against all of this year's leads), then what every premium plan includes,
    then the tiers as one stacked list where the picked tier opens up to show
    its highlights. The crown (in GoAbroad orange) marks everything premium.
-   Like V2, nothing is bought here: the request names the plan and goes to
-   the account manager. Sending closes the panel and confirms in a small
-   centred modal, so the panel is only ever the place to choose. */
+   Like V2, a paid plan's "Upgrade to …" opens that plan's invoice in the
+   invoice tool (/invoice-tool) in a new tab to pay, and the panel closes. Enterprise has no
+   price, so it stays a request: sending closes the panel and confirms in
+   the shared "Request sent" modal. */
 
 const totalLeads = viewableLeads.length + lockedLeadCount;
 
@@ -104,11 +106,14 @@ const PremiumPanel = ({
     open,
     onClose,
     onSent,
+    onInvoiceOpened,
 }: {
     open: boolean;
     onClose: () => void;
-    /** Called with the plan's name once the request is sent. */
+    /** Called with the plan's name once a request (Enterprise) is sent. */
     onSent: (planName: string) => void;
+    /** Called once a paid plan's invoice has opened in a new tab. */
+    onInvoiceOpened: (planName: string, href: string) => void;
 }) => {
     const [selected, setSelected] = useState<string | null>(null);
     // The plan the request named, shown in the confirmation modal
@@ -117,6 +122,8 @@ const PremiumPanel = ({
     const current = plans.find((plan) => plan.id === currentPlanId);
     const upgrades = plans.filter((plan) => plan.id !== currentPlanId);
     const selectedPlan = plans.find((plan) => plan.id === selected);
+    // Paid plans have an invoice to pay; Enterprise doesn't
+    const invoiceHref = selectedPlan ? planInvoiceHref(selectedPlan.id, "premium") : null;
 
     const close = () => {
         onClose();
@@ -124,9 +131,17 @@ const PremiumPanel = ({
         setTimeout(() => setSelected(null), 300);
     };
 
-    // The panel slides out as the confirmation opens over the page
+    // A paid plan opens its invoice in a new tab and the panel slides out.
+    // Enterprise is a request: the panel slides out as the confirmation
+    // opens over the page.
     const send = () => {
         if (!selectedPlan) return;
+        if (invoiceHref) {
+            window.open(invoiceHref, "_blank", "noopener,noreferrer");
+            onInvoiceOpened(selectedPlan.name, invoiceHref);
+            close();
+            return;
+        }
         setSentPlan(selectedPlan);
         onSent(selectedPlan.name);
         close();
@@ -261,13 +276,28 @@ const PremiumPanel = ({
                                 className={REQUEST_BUTTON}
                             >
                                 <Crown className="size-4" />
-                                {selectedPlan
-                                    ? `Request ${selectedPlan.name}`
-                                    : "Choose a plan above"}
+                                {!selectedPlan
+                                    ? "Choose a plan above"
+                                    : invoiceHref
+                                      ? `Upgrade to ${selectedPlan.name}`
+                                      : `Request ${selectedPlan.name}`}
+                                {invoiceHref && (
+                                    <>
+                                        <span className="sr-only">
+                                            {" "}
+                                            (opens in a new tab)
+                                        </span>
+                                        <FiExternalLink
+                                            className="size-4"
+                                            aria-hidden="true"
+                                        />
+                                    </>
+                                )}
                             </button>
                             <p className="text-center text-xs text-slate-500">
-                                No payment now. Your account manager
-                                follows up on your request.
+                                {selectedPlan && !invoiceHref
+                                    ? "No payment now. Your account manager follows up with Enterprise pricing."
+                                    : "Your invoice opens in a new tab, where you can pay it online."}
                             </p>
                         </div>
                     </DialogPanel>

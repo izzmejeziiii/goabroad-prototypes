@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import InvoiceDocument from "../../../components/invoice-tool/InvoiceDocument";
-import { findByToken, invoices } from "../../../components/invoice-tool/data";
+import { allInvoices, findByToken } from "../../../components/invoice-tool/data";
 
 /* The full invoice behind "View full invoice" on the pay page. */
 export function generateStaticParams() {
-    return invoices.map((inv) => ({ token: inv.token }));
+    return allInvoices.map((inv) => ({ token: inv.token }));
 }
 
 export async function generateMetadata({

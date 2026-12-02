@@ -52,6 +52,10 @@ export interface DemoInvoice {
     payment?: RecordedPayment;
     /** Short label for the prototype's demo-invoice list. */
     scenario: string;
+    /** Where the payer came from, for an invoice opened from inside
+     *  GoAbroad (the lead threshold upgrade flow). Replaces the page's
+     *  "All prototypes" link. */
+    returnTo?: { label: string; href: string };
 }
 
 export interface DetailRow {
