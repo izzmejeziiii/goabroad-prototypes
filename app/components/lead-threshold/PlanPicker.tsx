@@ -11,6 +11,8 @@ import {
     RadioGroup,
 } from "@headlessui/react";
 import { FiArrowRight, FiExternalLink } from "react-icons/fi";
+import type { IconType } from "react-icons";
+import { PiCrownSimpleFill } from "react-icons/pi";
 import {
     MdCheck,
     MdClose,
@@ -38,13 +40,13 @@ import { FOCUS_RING, SECONDARY_BUTTON } from "./ui";
    "Request sent" modal. Built on Headless UI's Dialog and RadioGroup
    (gacom-admin has @headlessui/react too).
 
-   The cards sell the one thing the client came for: each upgrade says how
-   many of *their* waiting leads it unlocks (in GoAbroad orange). Above them
-   the current plan is spelled out loud: "Basic · Free", the free leads used
-   up and the leads locked, in coral, so the gap the upgrade closes is
-   obvious. The tiers read left to right as a ladder: header bands deepen
-   tier by tier up to Enterprise, a dark cobalt card. Each card is one big
-   radio with a "Choose …" footer that turns into "Selected". */
+   Above the cards the current plan is spelled out loud: "Basic · Free", the
+   free leads used up and the leads locked, in coral, so the gap the upgrade
+   closes is obvious. Every upgrade carries the same "Unlock All Leads"
+   chip (in GoAbroad orange), and each tier has its own brand colour. The
+   colours climb the ladder: fern, sky, cobalt, sun, then the dark cobalt Enterprise
+   card, the only one with an icon (a crown). Each card is one big radio
+   with a "Choose …" footer that turns into "Selected". */
 
 // Disabled reads as "not yet" in slate, rather than a faded sun button whose
 // label is hard to read.
@@ -52,35 +54,80 @@ const SEND_BUTTON = `inline-flex items-center justify-center gap-2 rounded-lg bg
 
 const leadsWord = lockedLeadCount === 1 ? "lead" : "leads";
 
-/* Header bands deepen tier by tier, so the row reads as a ladder up to the
-   dark Enterprise card. Sky tints of the brightest cobalt (cobalt-500 tints
-   read grey). Literal classes so Tailwind sees them. */
-const BAND_TINTS = [
-    "bg-cobalt-50/[0.06]",
-    "bg-cobalt-50/[0.10]",
-    "bg-cobalt-50/[0.15]",
-    "bg-cobalt-50/[0.20]",
-];
+/* Each tier's colour. Literal classes so Tailwind sees them; text
+   colours are the AA shades of each (fern-700, cobalt-300, cobalt-500,
+   highlight-800), the pale tints only fill. */
+type PlanTheme = {
+    /** Enterprise only: the crown tile beside its name */
+    icon?: IconType;
+    tile?: string;
+    /** The band behind the name and price */
+    band: string;
+    check: string;
+    button: string;
+    /** Border and ring when picked or focused */
+    card: string;
+};
 
-const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
+const LIGHT_BUTTON = "group-data-[checked]:text-white";
+
+const THEMES: Record<string, PlanTheme> = {
+    trial: {
+        band: "bg-fern-500/10",
+        check: "bg-fern-500/15 text-fern-700",
+        button: `border-fern-700 text-fern-700 group-hover:bg-fern-500/10 group-data-[checked]:bg-fern-700 ${LIGHT_BUTTON}`,
+        card: "data-[checked]:border-fern-600 data-[checked]:ring-fern-600 data-[focus]:ring-fern-600",
+    },
+    starter: {
+        band: "bg-cobalt-50/15",
+        check: "bg-cobalt-50/20 text-cobalt-300",
+        button: `border-cobalt-300 text-cobalt-300 group-hover:bg-cobalt-50/10 group-data-[checked]:bg-cobalt-300 ${LIGHT_BUTTON}`,
+        card: "data-[checked]:border-cobalt-300 data-[checked]:ring-cobalt-300 data-[focus]:ring-cobalt-300",
+    },
+    standard: {
+        band: "bg-cobalt-500/10",
+        check: "bg-cobalt-500/15 text-cobalt-500",
+        button: `border-cobalt-500 text-cobalt-500 group-hover:bg-cobalt-500/5 group-data-[checked]:bg-cobalt-500 ${LIGHT_BUTTON}`,
+        card: "data-[checked]:border-cobalt-500 data-[checked]:ring-cobalt-500 data-[focus]:ring-cobalt-500",
+    },
+    enhanced: {
+        band: "bg-sun-500/15",
+        check: "bg-sun-500/20 text-highlight-800",
+        button: "border-highlight-700 text-highlight-800 group-hover:bg-sun-500/10 group-data-[checked]:border-sun-500 group-data-[checked]:bg-sun-500 group-data-[checked]:text-cobalt-700",
+        card: "data-[checked]:border-sun-500 data-[checked]:ring-sun-500 data-[focus]:ring-sun-500",
+    },
+    enterprise: {
+        icon: PiCrownSimpleFill,
+        band: "bg-white/[0.06]",
+        tile: "bg-sun-500 text-cobalt-700",
+        check: "bg-sun-500/15 text-sun-500",
+        button: "border-sun-500 text-sun-500 group-hover:bg-sun-500/10 group-data-[checked]:bg-sun-500 group-data-[checked]:text-cobalt-700",
+        card: "data-[checked]:ring-sun-500 data-[focus]:ring-sun-500",
+    },
+};
+
+const PlanCard = ({ plan }: { plan: Plan }) => {
     const dark = plan.id === "enterprise";
-    // The lead line is the unlock pill; the rest are the tier's highlights.
+    const theme = THEMES[plan.id] ?? THEMES.standard;
+    const Icon = theme.icon;
+    // The lead line is the unlock chip; the rest are the tier's highlights.
     const features = plan.features.slice(1);
 
     return (
         // A subgrid of the row's five tracks (name, price, unlock, features,
         // button), so each part lines up across the cards in a row however
-        // its text wraps. Every child is placed on its track explicitly,
-        // because the band shares the first two. The one column is capped
-        // at the card's width (minmax 0) so nothing can stretch the band
-        // past the card's edge.
+        // its text wraps. Every child is placed on its
+        // track explicitly, because the band shares the first two. The one
+        // column is capped at the card's width (minmax 0) so nothing can
+        // stretch the band past the card's edge.
         <Radio
             value={plan.id}
             className={clsx(
-                "group relative row-span-5 grid cursor-pointer grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-y-0 rounded-2xl border p-5 transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus:outline-none data-[focus]:ring-2 data-[focus]:ring-offset-2",
+                "group relative row-span-5 grid cursor-pointer grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-y-0 rounded-2xl border p-5 transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg focus:outline-none data-[checked]:shadow-md data-[checked]:ring-2 data-[focus]:ring-2 data-[focus]:ring-offset-2",
                 dark
-                    ? "border-cobalt-700 bg-cobalt-700 text-white data-[checked]:ring-2 data-[checked]:ring-sun-500 data-[checked]:ring-offset-2 data-[focus]:ring-sun-500"
-                    : "border-slate-200 bg-white hover:border-slate-300 data-[checked]:border-cobalt-500 data-[checked]:shadow-md data-[checked]:ring-1 data-[checked]:ring-cobalt-500 data-[focus]:ring-cobalt-500",
+                    ? "border-cobalt-700 bg-cobalt-700 text-white data-[checked]:ring-offset-2"
+                    : "border-slate-200 bg-white hover:border-slate-300",
+                theme.card,
             )}
         >
             {/* The band behind name and price, out to the card's edges */}
@@ -88,24 +135,37 @@ const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
                 aria-hidden="true"
                 className={clsx(
                     "col-start-1 row-span-2 row-start-1 -mx-5 -mt-5 rounded-t-[15px]",
-                    dark
-                        ? "bg-white/[0.06]"
-                        : BAND_TINTS[Math.min(tier, BAND_TINTS.length - 1)],
+                    theme.band,
                 )}
             />
 
             <div className="relative col-start-1 row-start-1 flex flex-col gap-1">
-                <p
-                    className={clsx(
-                        "text-lg font-bold tracking-tight",
-                        dark ? "text-white" : "text-neutral-800",
+                {/* min-h-9 matches the crown tile's height, so every name
+                    sits on the same line whether its card has the tile */}
+                <div className="flex min-h-9 items-center gap-2.5">
+                    {Icon && (
+                        <span
+                            className={clsx(
+                                "grid size-9 shrink-0 place-items-center rounded-xl shadow-sm",
+                                theme.tile,
+                            )}
+                            aria-hidden="true"
+                        >
+                            <Icon className="size-5" />
+                        </span>
                     )}
-                >
-                    {plan.name}
-                </p>
+                    <p
+                        className={clsx(
+                            "text-lg font-bold tracking-tight",
+                            dark ? "text-white" : "text-neutral-800",
+                        )}
+                    >
+                        {plan.name}
+                    </p>
+                </div>
                 <p
                     className={clsx(
-                        "text-sm leading-snug",
+                        "mt-1 text-sm leading-snug",
                         dark ? "text-white/75" : "text-slate-600",
                     )}
                 >
@@ -137,13 +197,13 @@ const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
                 )}
             </p>
 
-            {/* The reason to upgrade, in the client's own numbers, as a pill
+            {/* The reason to upgrade, the same on every plan, as a pill
                 pinned across the band's edge. The lock opens as the card is
                 hovered or picked, and the pill turns solid sun once it's the
                 plan they're asking for. */}
             <p
                 className={clsx(
-                    "relative z-10 col-start-1 row-start-3 -mt-[18px] flex h-9 items-center gap-1 justify-self-start whitespace-nowrap rounded-full border px-3 text-sm font-semibold shadow-sm transition-colors duration-200",
+                    "relative z-10 col-start-1 row-start-3 -mt-[18px] flex h-9 items-center gap-1 justify-self-center whitespace-nowrap rounded-full border px-3 text-sm font-semibold shadow-sm transition-colors duration-200",
                     "group-data-[checked]:border-sun-500 group-data-[checked]:bg-sun-500 group-data-[checked]:text-cobalt-700",
                     dark
                         ? "border-white/15 bg-cobalt-700 text-sun-500"
@@ -158,7 +218,7 @@ const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
                     className="hidden size-3.5 shrink-0 group-hover:block group-data-[checked]:block"
                     aria-hidden="true"
                 />
-                Unlocks {lockedLeadCount} {leadsWord}
+                Unlock All Leads
             </p>
 
             <ul className="col-start-1 row-start-4 mt-5 flex flex-col gap-3">
@@ -173,9 +233,7 @@ const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
                         <span
                             className={clsx(
                                 "mt-px grid size-[18px] shrink-0 place-items-center rounded-full",
-                                dark
-                                    ? "bg-sun-500/15 text-sun-500"
-                                    : "bg-fern-500/15 text-fern-700",
+                                theme.check,
                             )}
                             aria-hidden="true"
                         >
@@ -190,9 +248,7 @@ const PlanCard = ({ plan, tier }: { plan: Plan; tier: number }) => {
             <span
                 className={clsx(
                     "col-start-1 row-start-5 mt-6 inline-flex items-center justify-center gap-1.5 self-end rounded-lg border px-4 py-2 text-sm font-semibold transition-colors",
-                    dark
-                        ? "border-sun-500 text-sun-500 group-hover:bg-sun-500/10 group-data-[checked]:bg-sun-500 group-data-[checked]:text-cobalt-700"
-                        : "border-cobalt-500 text-cobalt-500 group-hover:bg-cobalt-500/5 group-data-[checked]:bg-cobalt-500 group-data-[checked]:text-white",
+                    theme.button,
                 )}
                 aria-hidden="true"
             >
@@ -406,7 +462,7 @@ const PlanPicker = ({
                     <div className="flex min-h-full items-center justify-center">
                         <DialogPanel
                             transition
-                            className="relative w-full max-w-6xl rounded-2xl bg-white shadow-xl transition duration-200 ease-out data-[closed]:scale-95 data-[closed]:opacity-0"
+                            className="relative w-full max-w-7xl rounded-2xl bg-white shadow-xl transition duration-200 ease-out data-[closed]:scale-95 data-[closed]:opacity-0"
                         >
                             <button
                                 type="button"
@@ -444,8 +500,8 @@ const PlanPicker = ({
                                 // lift off it
                                 className="grid gap-4 border-t border-slate-200 bg-slate-50 px-6 py-6 sm:grid-cols-2 sm:px-8 lg:grid-cols-3 xl:grid-cols-5"
                             >
-                                {upgrades.map((plan, i) => (
-                                    <PlanCard key={plan.id} plan={plan} tier={i} />
+                                {upgrades.map((plan) => (
+                                    <PlanCard key={plan.id} plan={plan} />
                                 ))}
                             </RadioGroup>
 
