@@ -1,4 +1,3 @@
-import clsx from "clsx";
 import Image from "next/image";
 import type { IconType } from "react-icons";
 import { FiArrowRight } from "react-icons/fi";
@@ -9,12 +8,6 @@ import { CONTACT_URL, DEMO_URL, SIGNUP_URL } from "../data";
 
 /** The doodle pattern behind goabroad.com/advertise's hero. */
 const PATTERN = "https://images.goabroad.com/image/upload/v1/images2/advertisePage/advertise-travel-pattern.webp";
-
-/** V5's panels run the full width of the window (Jezi: no padding around
-    the background) and keep Dribbble's large rounded corners only where
-    they meet the white page: the hero's bottom, the closing band's top. */
-export const PANEL_ROUND_BOTTOM = "rounded-b-[1.75rem] lg:rounded-b-[2.5rem]";
-export const PANEL_ROUND_TOP = "rounded-t-[1.75rem] lg:rounded-t-[2.5rem]";
 
 const Nudge = () => (
     <FiArrowRight
@@ -73,15 +66,12 @@ function Pattern({ className }: { className: string }) {
 
 /* Closing band — V1's words on brand blue with the pattern in white, a
    GoAbroad-red call to action and /advertise's white Book A Demo button.
-   `panel` (V5) rounds its top corners, matching the hero panel's bottom. */
-export function ClosingBandV4({ panel = false }: { panel?: boolean }) {
-    const band = (
-        <section
-            className={clsx(
-                "relative w-full overflow-hidden bg-cobalt-700 px-4 py-24 sm:px-6 md:px-12 md:py-32 lg:px-20",
-                panel && PANEL_ROUND_TOP,
-            )}
-        >
+   Square in V5 too: its rounded top (matching the hero panel's rounded
+   bottom) read as a stray detail, so Jezi had both panels squared off
+   (2026-12-10). */
+export function ClosingBandV4() {
+    return (
+        <section className="relative w-full overflow-hidden bg-cobalt-700 px-4 py-24 sm:px-6 md:px-12 md:py-32 lg:px-20">
             <Pattern className="opacity-[0.05] invert" />
             <div className="relative mx-auto flex max-w-2xl flex-col items-center gap-6 text-center">
                 <h2 className="text-3xl leading-tight font-bold tracking-tight text-white md:text-4xl">
@@ -121,5 +111,4 @@ export function ClosingBandV4({ panel = false }: { panel?: boolean }) {
             </div>
         </section>
     );
-    return band;
 }

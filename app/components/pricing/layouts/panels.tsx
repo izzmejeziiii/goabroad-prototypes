@@ -3,18 +3,18 @@ import { CONTACT_URL, DEMO_URL } from "../data";
 import { Breadcrumb, LINK } from "../shared";
 import CompareTableV4 from "../v4/compare-table";
 import PlanCardsV4 from "../v4/plan-cards";
-import { ClosingBandV4, Eyebrow, Head, PANEL_ROUND_BOTTOM } from "../v4/sections";
+import { ClosingBandV4, Eyebrow, Head } from "../v4/sections";
 
 /* V5 · Soft panels — V4's sections, words, Clean plan cards and table, with
    touches common on Dribbble's pricing pages (Jezi: "a goabroad feel but
    with a touch of other design that you can find in dribbble",
    2026-12-10). Looked at: Untitled UI's pricing shots, framed "Get started
    for free" pages, soft-glow plan cards and travel-app plan screens.
-   - Rounded panels: the hero and the plans share one full-width slate
-     panel whose bottom corners round off into the white page, and the
-     brand-blue closing band rounds its top corners to match. (They were
+   - Panels: the hero and the plans share one full-width slate panel, and
+     the page ends on the brand-blue closing band. (They were rounded boxes
      set in from the window's edges at first; Jezi asked for no padding
-     around the background, and to drop the dot grid behind the heading.)
+     around the background and to drop the dot grid behind the heading,
+     then had the leftover rounded corners squared off.)
    - A soft backdrop in the panel: blurred glows behind the cards in the
      brand guide's own colours — the official brand blue #295d82 (brand-500;
      site cobalts at first, swapped at Jezi's request) and accent orange
@@ -100,7 +100,7 @@ export default function PanelsLayout() {
     return (
         <div className="flex w-full flex-col items-center bg-white">
             <div className="w-full">
-                <div className={`relative overflow-hidden bg-slate-100 ${PANEL_ROUND_BOTTOM}`}>
+                <div className="relative overflow-hidden bg-slate-100">
                     <Backdrop />
                     <div className="relative mx-auto max-w-7xl px-4 pb-12 md:px-6 md:pb-20 lg:px-8 xl:px-0">
                         <Breadcrumb />
@@ -129,7 +129,7 @@ export default function PanelsLayout() {
                 <CompareTableV4 />
             </section>
 
-            <ClosingBandV4 panel />
+            <ClosingBandV4 />
         </div>
     );
 }
