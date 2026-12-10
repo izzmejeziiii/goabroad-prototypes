@@ -341,6 +341,36 @@ const unsorted: Prototype[] = [
         versionsNote:
             "Switch between the internal admin and the client admin with the toggle at the bottom right (top right on the invoice editor). Reset there clears payments and edits made in this browser.",
     },
+    {
+        number: "13",
+        id: "pricing",
+        href: "/pricing",
+        title: "Pricing",
+        description:
+            "The public pricing page for program providers, in the /mygoabroad style with the site header and footer: the six 2026 listing plans (Basic, Trial, Starter, Standard, Enhanced, Enterprise) as cards, a side-by-side table of every feature, and what each Media Gallery, Content Depth and FAQs level means. Plans, prices and features are word for word from the 2026 Package Tiers sheet. Five layouts to compare: V1 in the /mygoabroad style, V2 (Two tracks) and V3 (One board) built from researching other pricing pages, V4, V1 restyled with a looser GoAbroad feel under V3's hero, and V5, V4 with touches from Dribbble pricing pages (rounded panels, soft glows, pill labels).",
+        badge: "Public page",
+        area: "public",
+        groups: [
+            {
+                label: "Sections",
+                pages: [
+                    { label: "Plans", href: "/pricing#plans" },
+                    { label: "Compare plans", href: "/pricing#compare" },
+                    { label: "Listing content", href: "/pricing#levels" },
+                ],
+            },
+            {
+                label: "Layouts",
+                pages: [
+                    { label: "V1 · GoAbroad", href: "/pricing?layout=goabroad" },
+                    { label: "V2 · Two tracks", href: "/pricing?layout=tracks" },
+                    { label: "V3 · One board", href: "/pricing?layout=board" },
+                    { label: "V4 · GoAbroad feel", href: "/pricing?layout=brand" },
+                    { label: "V5 · Soft panels", href: "/pricing?layout=panels" },
+                ],
+            },
+        ],
+    },
 ];
 
 export const pageCount = (p: Prototype) =>
@@ -412,6 +442,7 @@ export const history: Record<string, { added: string; updated: string }> = {
     "invoice-tool": { added: "2026-11-11", updated: "2026-11-26" },
     "lead-threshold": { added: "2026-11-13", updated: "2026-11-19" },
     "admin-invoices": { added: "2026-11-26", updated: "2026-12-02" },
+    pricing: { added: "2026-12-09", updated: "2026-12-10" },
 };
 
 /** Newest first, by the day each prototype was made. A prototype with no
